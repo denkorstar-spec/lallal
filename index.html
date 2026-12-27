@@ -63,6 +63,8 @@ function analyze(txs,w){
     let sol=0;const tok={};
     for(const a of tx.accountData||[]){
       if(a.account===w)sol+=a.nativeBalanceChange/1e9;
+      // аренда токен-аккаунта возвращается при закрытии: это не цена сделки
+      if(a.account!==w&&(a.tokenBalanceChanges||[]).some(c=>c.userAccount===w&&c.mint!==WSOL))sol+=a.nativeBalanceChange/1e9;
       for(const c of a.tokenBalanceChanges||[]){
         if(c.userAccount!==w)continue;
         const q=Number(c.rawTokenAmount.tokenAmount)/10**c.rawTokenAmount.decimals;
@@ -130,7 +132,7 @@ $('go').onclick=async()=>{
   $('go').disabled=true;$('out').innerHTML='';$('st').textContent='Загружаю…';
   try{
     const{all,full}=await load(w,k,+$('n').value||30);
-    const r=analyze(all,w),sec=stats(r);
+    const r=analyze(all,w),sec=stats(r);window.R=r;$('cx').innerHTML='';
     if(r.closed.length)sec.push(await tokens(r.closed));
     const val=v=>typeof v==='number'?(Number.isInteger(v)?v:f(v)):v;
     $('out').innerHTML=sec.map(([h,rows])=>`<h2>${h}</h2><table>${rows.map(([a,v,c])=>`<tr><td>${esc(a)}</td><td class="${c?(v>0?'up':v<0?'down':''):''}">${val(v)}</td></tr>`).join('')}</table>`).join('')+'<h2>Разбор с AI</h2><button id="cp">Скопировать сводку</button>';
@@ -139,6 +141,81 @@ $('go').onclick=async()=>{
     $('st').textContent=`Готово: ${all.length} транзакций.`+(full?'':' Это не вся история: увеличь число страниц, иначе ранние покупки потеряются.');
   }catch(e){$('st').textContent=e.message}
   $('go').disabled=false;
+};
+</script>
+<h2>Контекст входов</h2>
+<p>Сначала нажми «Посчитать». Бесплатный лимит GeckoTerminal: около 5 запросов в минуту, так что 20 сделок займут минут пять. Экран не гаси.</p>
+<input id="cn" type="number" value="20" min="1" aria-label="Сколько последних сделок">
+<button id="ctx">Разобрать последние сделки</button>
+<p id="cst" role="status"></p>
+<div id="cx"></div>
+<script>
+const cache={};
+function ema(a,n){let e=a[0];for(const x of a)e+=(x-e)*2/(n+1);return e}
+function rsi(a){if(a.length<15)return NaN;let u=0,d=0;for(let i=1;i<a.length;i++){const c=a[i]-a[i-1],g=Math.max(c,0),l=Math.max(-c,0);if(i<=14){u+=g/14;d+=l/14}else{u=(u*13+g)/14;d=(d*13+l)/14}}return 100-100/(1+u/d)}
+async function candles(pool,mint,before){
+  const id=pool+before;if(cache[id])return cache[id];
+  const url=`https://api.geckoterminal.com/api/v2/networks/solana/pools/${pool}/ohlcv/minute?aggregate=5&limit=1000&currency=usd&token=${mint}&before_timestamp=${before}`;
+  for(let t=1;t<=4;t++){
+    await sleep(12500);
+    try{const r=await fetch(url);
+      if(r.ok)return cache[id]=(await r.json()).data.attributes.ohlcv_list.sort((a,b)=>a[0]-b[0]);
+      if(r.status!==429)return[];
+    }catch(e){}
+    await sleep(15000*t);
+  }
+  return[];
+}
+$('ctx').onclick=async()=>{
+  if(!window.R||!R.closed.length){$('cst').textContent='Сначала посчитай кошелёк.';return}
+  $('ctx').disabled=$('go').disabled=true;
+  try{
+    const list=R.closed.slice(-(+$('cn').value||20)),mints=[...new Set(list.map(t=>t.mint))],pairs=[],sup={},rows=[];
+    for(let i=0;i<mints.length;i+=30){
+      const r=await fetch('https://api.dexscreener.com/tokens/v1/solana/'+mints.slice(i,i+30).join(','));
+      if(r.ok)pairs.push(...await r.json());
+    }
+    for(const[i,t]of list.entries()){
+      $('cst').textContent=`Сделка ${i+1} из ${list.length}…`;
+      const ps=pairs.filter(p=>p.baseToken.address===t.mint&&p.pairCreatedAt).sort((a,b)=>a.pairCreatedAt-b.pairCreatedAt);
+      const born=ps.length?ps[0].pairCreatedAt/1000:0;
+      const p=ps.filter(x=>x.pairCreatedAt/1000<=t.start).pop()||ps[0];
+      const x={name:p?p.baseToken.symbol:t.mint.slice(0,6),t,age:born&&born<=t.start?(t.start-born)/60:NaN};
+      rows.push(x);
+      if(!p)continue;
+      const c=await candles(p.pairAddress,t.mint,t.end+21600);
+      const past=c.filter(k=>k[0]+300<=t.start),at=c.filter(k=>k[0]<=t.start).pop();
+      if(!at)continue;
+      if(!(t.mint in sup)){
+        try{const r=await fetch('https://mainnet.helius-rpc.com/?api-key='+encodeURIComponent($('k').value.trim()),{method:'POST',body:JSON.stringify({jsonrpc:'2.0',id:1,method:'getTokenSupply',params:[t.mint]})});
+          sup[t.mint]=(await r.json()).result.value.uiAmount}catch(e){}
+      }
+      x.mc=at[4]*sup[t.mint];
+      if(past.length){
+        const cl=past.map(k=>k[4]),last=cl[cl.length-1],vol=sum(past.map(k=>k[5]));
+        x.rsi=rsi(cl);
+        if(cl.length>=21)x.up=ema(cl,9)>ema(cl,21);
+        if(vol)x.vw=last>sum(past.map(k=>(k[2]+k[3]+k[4])/3*k[5]))/vol;
+        x.v30=sum(past.filter(k=>k[0]>=t.start-1800).map(k=>k[5]));
+      }
+      const exit=c.filter(k=>k[0]<=t.end).pop(),after=c.filter(k=>k[0]>t.end);
+      if(exit&&after.length)x.after=100*(Math.max(...after.map(k=>k[2]))/exit[4]-1);
+    }
+    const yn=v=>v===undefined?'—':v?'да':'нет',k=v=>v?'$'+Math.round(v/1000)+'k':'—';
+    const line=x=>`${x.name}, ${new Date(x.t.start*1000).toLocaleString('ru')}: PnL ${f(x.t.pnl,4)}, капа ${k(x.mc)}, возраст ${f(x.age,0)} мин, RSI ${f(x.rsi,0)}, EMA9>21 ${yn(x.up)}, выше VWAP ${yn(x.vw)}, объём 30м ${k(x.v30)}, макс. за 6ч после выхода ${f(x.after,0)}%`;
+    const group=(title,key)=>{const g={};for(const x of rows){const n=key(x);(g[n]=g[n]||[]).push(x.t.pnl)}
+      return title+': '+Object.entries(g).map(([n,a])=>`${n}: ${a.length} сд., плюсовых ${a.filter(v=>v>0).length}, PnL ${f(sum(a))}`).join('; ')};
+    const groups=[
+      group('По капе',x=>!x.mc?'нет данных':x.mc<3e4?'до 30k':x.mc<1e5?'30–100k':x.mc<5e5?'100–500k':'500k+'),
+      group('По возрасту',x=>Number.isNaN(x.age)?'нет данных':x.age<15?'до 15 мин':x.age<60?'15–60 мин':x.age<1440?'1–24 ч':'старше суток'),
+      group('По RSI',x=>!Number.isFinite(x.rsi)?'нет данных':x.rsi>70?'выше 70':x.rsi<30?'ниже 30':'30–70')];
+    const all=[...groups,...rows.map(line)];
+    $('cx').innerHTML=all.map(s=>`<p>${esc(s)}</p>`).join('')+'<button id="cc">Скопировать разбор</button>';
+    const text=report+'\n\nКонтекст входов\n'+all.join('\n');
+    $('cc').onclick=()=>navigator.clipboard.writeText(text).then(()=>$('cc').textContent='Скопировано');
+    $('cst').textContent='Готово.';
+  }catch(e){$('cst').textContent='Ошибка: '+e.message}
+  $('ctx').disabled=$('go').disabled=false;
 };
 </script>
 </body>
