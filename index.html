@@ -124,7 +124,13 @@ async function tokens(closed){
   return['Лучшие и худшие токены, SOL',top.map(([m,v])=>[names[m]||m.slice(0,6),v,1])];
 }
 
-let report='';
+let report='',usd=NaN;
+const money=v=>Number.isFinite(usd)&&Number.isFinite(v)?` ($${f(v*usd,2)})`:'';
+async function rate(){
+  try{const d=await(await fetch('https://api.dexscreener.com/tokens/v1/solana/'+WSOL)).json();
+    const p=d.filter(x=>x.baseToken.address===WSOL&&STABLE.includes(x.quoteToken.address)).sort((a,b)=>(b.liquidity?.usd||0)-(a.liquidity?.usd||0))[0];
+    usd=p?+p.priceUsd:NaN}catch(e){}
+}
 $('go').onclick=async()=>{
   const w=$('w').value.trim(),k=$('k').value.trim();
   if(!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(w)||!k){$('st').textContent='Нужны адрес кошелька и ключ Helius.';return}
@@ -134,11 +140,13 @@ $('go').onclick=async()=>{
     const{all,full}=await load(w,k,+$('n').value||30);
     const r=analyze(all,w),sec=stats(r);window.R=r;$('cx').innerHTML='';
     if(r.closed.length)sec.push(await tokens(r.closed));
-    const val=v=>typeof v==='number'?(Number.isInteger(v)?v:f(v)):v;
-    $('out').innerHTML=sec.map(([h,rows])=>`<h2>${h}</h2><table>${rows.map(([a,v,c])=>`<tr><td>${esc(a)}</td><td class="${c?(v>0?'up':v<0?'down':''):''}">${val(v)}</td></tr>`).join('')}</table>`).join('')+'<h2>Разбор с AI</h2><button id="cp">Скопировать сводку</button>';
-    report='Разбери мою торговлю мемкоинами на Solana: ошибки, закономерности, что изменить.'+(full?'':' История неполная.')+'\n'+sec.map(([h,rows])=>'\n'+h+'\n'+rows.map(([a,v])=>a+': '+val(v)).join('\n')).join('\n');
+    await rate();
+    const val=(v,a)=>typeof v!=='number'?v:Number.isInteger(v)?v:a.startsWith('ROI')?f(v,1):f(v,4)+money(v);
+    $('out').innerHTML=sec.map(([h,rows])=>`<h2>${h}</h2><table>${rows.map(([a,v,c])=>`<tr><td>${esc(a)}</td><td class="${c?(v>0?'up':v<0?'down':''):''}">${val(v,a)}</td></tr>`).join('')}</table>`).join('')+'<h2>Разбор с AI</h2><button id="cp">Скопировать сводку</button>';
+    report='Разбери мою торговлю мемкоинами на Solana: ошибки, закономерности, что изменить.'+(full?'':' История неполная.')+'\n'+sec.map(([h,rows])=>'\n'+h+'\n'+rows.map(([a,v])=>a+': '+val(v,a)).join('\n')).join('\n');
     $('cp').onclick=()=>navigator.clipboard.writeText(report).then(()=>$('cp').textContent='Скопировано',()=>$('st').textContent='Браузер не дал скопировать.');
     $('st').textContent=`Готово: ${all.length} транзакций.`+(full?'':' Это не вся история: увеличь число страниц, иначе ранние покупки потеряются.');
+    if(usd)$('st').textContent+=` Доллары по текущему курсу SOL $${f(usd,2)}.`;
   }catch(e){$('st').textContent=e.message}
   $('go').disabled=false;
 };
@@ -187,10 +195,10 @@ $('ctx').onclick=async()=>{
       const past=c.filter(k=>k[0]+300<=t.start),at=c.filter(k=>k[0]<=t.start).pop();
       if(!at)continue;
       if(!(t.mint in sup)){
-        try{const r=await fetch('https://mainnet.helius-rpc.com/?api-key='+encodeURIComponent($('k').value.trim()),{method:'POST',body:JSON.stringify({jsonrpc:'2.0',id:1,method:'getTokenSupply',params:[t.mint]})});
+        try{const r=await fetch('https://mainnet.helius-rpc.com/?api-key='+encodeURIComponent($('k').value.trim()),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'getTokenSupply',params:[t.mint]})});
           sup[t.mint]=(await r.json()).result.value.uiAmount}catch(e){}
       }
-      x.mc=at[4]*sup[t.mint];
+      x.mc=at[4]*sup[t.mint];x.in=at[4];x.out=c.filter(k=>k[0]<=t.end).pop()?.[4];
       if(past.length){
         const cl=past.map(k=>k[4]),last=cl[cl.length-1],vol=sum(past.map(k=>k[5]));
         x.rsi=rsi(cl);
@@ -202,7 +210,7 @@ $('ctx').onclick=async()=>{
       if(exit&&after.length)x.after=100*(Math.max(...after.map(k=>k[2]))/exit[4]-1);
     }
     const yn=v=>v===undefined?'—':v?'да':'нет',k=v=>v?'$'+Math.round(v/1000)+'k':'—';
-    const line=x=>`${x.name}, ${new Date(x.t.start*1000).toLocaleString('ru')}: PnL ${f(x.t.pnl,4)}, капа ${k(x.mc)}, возраст ${f(x.age,0)} мин, RSI ${f(x.rsi,0)}, EMA9>21 ${yn(x.up)}, выше VWAP ${yn(x.vw)}, объём 30м ${k(x.v30)}, макс. за 6ч после выхода ${f(x.after,0)}%`;
+    const line=x=>`${x.name}, ${new Date(x.t.start*1000).toLocaleString('ru')}: PnL ${f(x.t.pnl,4)} SOL${money(x.t.pnl)}, цена входа ${x.in?'$'+x.in.toPrecision(3):'—'}, выхода ${x.out?'$'+x.out.toPrecision(3):'—'}, капа ${k(x.mc)}, возраст ${f(x.age,0)} мин, RSI ${f(x.rsi,0)}, EMA9>21 ${yn(x.up)}, выше VWAP ${yn(x.vw)}, объём 30м ${k(x.v30)}, макс. за 6ч после выхода ${f(x.after,0)}%`;
     const group=(title,key)=>{const g={};for(const x of rows){const n=key(x);(g[n]=g[n]||[]).push(x.t.pnl)}
       return title+': '+Object.entries(g).map(([n,a])=>`${n}: ${a.length} сд., плюсовых ${a.filter(v=>v>0).length}, PnL ${f(sum(a))}`).join('; ')};
     const groups=[
