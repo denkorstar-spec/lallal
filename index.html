@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Разбор кошелька Solana</title>
+<style>
+:root{color-scheme:light dark;--bg:#eef1f6;--card:#fff;--ink:#141a2e;--mute:#626b85;--line:#d5dae6;--up:#087a55;--down:#c22f45;--act:#3d45c9}
+@media(prefers-color-scheme:dark){:root{--bg:#10142a;--card:#1a1f3a;--ink:#e8ebf7;--mute:#98a0c0;--line:#2d3459;--up:#45d6a0;--down:#ff7589;--act:#8b93ff}}
+*{box-sizing:border-box}
+body{margin:0;padding:16px;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,sans-serif;max-width:680px;margin-inline:auto}
+h1{font-size:22px}h2{font-size:16px;margin:24px 0 8px}
+input,button{width:100%;padding:12px;margin-bottom:8px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink);font:inherit}
+button{background:var(--act);border:0;color:var(--card);font-weight:600}
+table{width:100%;border-collapse:collapse;background:var(--card);border-radius:8px}
+td{padding:8px 10px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+td+td{text-align:right;font-variant-numeric:tabular-nums}
+.up{color:var(--up)}.down{color:var(--down)}p{color:var(--mute)}
+</style>
+</head>
+<body>
+<h1>Разбор кошелька Solana</h1>
+<input id="w" placeholder="Публичный адрес кошелька" autocomplete="off">
+<input id="k" type="password" placeholder="API-ключ Helius">
+<input id="n" type="number" value="30" min="1" aria-label="Сколько страниц по 100 транзакций">
+<p>Последнее поле: сколько страниц по 100 транзакций грузить. Приватный ключ и сид сюда не вводить.</p>
+<button id="go">Посчитать</button>
+<p id="st" role="status"></p>
+<div id="out"></div>
+<script>
+const $=id=>document.getElementById(id);
+const WSOL='So11111111111111111111111111111111111111112';
+const STABLE=['EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v','Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB'];
+try{$('w').value=localStorage.w||'';$('k').value=localStorage.k||''}catch(e){}
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const sum=a=>a.reduce((x,y)=>x+y,0);
+const med=a=>a.length?[...a].sort((x,y)=>x-y)[a.length>>1]:0;
+const f=(x,d=3)=>Number.isFinite(x)?x.toFixed(d):'—';
+const esc=s=>String(s).replace(/[&<>"]/g,c=>'&#'+c.charCodeAt(0)+';');
+
+async function load(w,key,pages){
+  let all=[],before='';
+  for(let i=0;i<pages;i++){
+    const url=`https://api-mainnet.helius-rpc.com/v0/addresses/${w}/transactions?api-key=${encodeURIComponent(key)}&limit=100&token-accounts=balanceChanged${before?'&before-signature='+before:''}`;
+    let r;
+    for(let t=0;t<5;t++){r=await fetch(url);if(r.status!==429)break;await sleep(1000*(t+1))}
+    if(!r.ok)throw new Error(`Helius ответил ${r.status}: ${(await r.text()).slice(0,200)}`);
+    const d=await r.json();
+    if(!d.length)return{all,full:true};
+    all.push(...d);before=d[d.length-1].signature;
+    $('st').textContent=`Загружено транзакций: ${all.length}`;
+    await sleep(550);
+  }
+  return{all,full:false};
+}
+
+function analyze(txs,w){
+  const pos={},closed=[];let skipped=0,fees=0;
+  txs.sort((a,b)=>a.timestamp-b.timestamp);
+  for(const tx of txs){
+    if(tx.feePayer===w)fees+=tx.fee/1e9;
+    if(tx.transactionError)continue;
+    let sol=0;const tok={};
+    for(const a of tx.accountData||[]){
+      if(a.account===w)sol+=a.nativeBalanceChange/1e9;
+      for(const c of a.tokenBalanceChanges||[]){
+        if(c.userAccount!==w)continue;
+        const q=Number(c.rawTokenAmount.tokenAmount)/10**c.rawTokenAmount.decimals;
+        if(c.mint===WSOL)sol+=q;else tok[c.mint]=(tok[c.mint]||0)+q;
+      }
+    }
+    const m=Object.keys(tok).filter(x=>tok[x]);
+    if(!m.length)continue;
+    if(m.length>1||STABLE.includes(m[0])){skipped++;continue}
+    const mint=m[0],q=tok[mint];let p=pos[mint];
+    if(q>0&&sol<0){
+      if(!p)p=pos[mint]={mint,qty:0,max:0,cost:0,spent:0,pnl:0,start:tx.timestamp};
+      p.qty+=q;p.max=Math.max(p.max,p.qty);p.cost-=sol;p.spent-=sol;
+    }else if(q<0&&p){
+      const sold=Math.min(-q,p.qty),part=sold/p.qty,c=p.cost*part;
+      if(sol>0)p.pnl+=sol*(sold/-q)-c;else{p.spent-=c;skipped++}
+      p.cost-=c;p.qty-=sold;
+      if(p.qty<=p.max*0.001){if(p.spent>1e-9)closed.push({...p,end:tx.timestamp});delete pos[mint]}
+    }else skipped++;
+  }
+  return{closed,open:Object.values(pos),skipped,fees};
+}
+
+function stats({closed,open,skipped,fees}){
+  const wins=closed.filter(t=>t.pnl>0),loss=closed.filter(t=>t.pnl<=0);
+  const gp=sum(wins.map(t=>t.pnl)),gl=-sum(loss.map(t=>t.pnl)),net=gp-gl,n=closed.length;
+  let eq=0,peak=0,dd=0;
+  for(const t of closed){eq+=t.pnl;peak=Math.max(peak,eq);dd=Math.max(dd,peak-eq)}
+  const size=med(closed.map(t=>t.spent)),days={},seen={};
+  const all=[...closed,...open].sort((a,b)=>a.start-b.start);
+  let re=0,revenge=0;
+  for(const t of all){
+    const d=new Date(t.start*1000).toDateString();days[d]=(days[d]||0)+1;
+    if(seen[t.mint])re++;seen[t.mint]=1;
+    const prev=closed.filter(c=>c.end<=t.start).pop();
+    if(prev&&prev.pnl<0&&t.start-prev.end<900&&t.spent>size*1.5)revenge++;
+  }
+  const dm=med(Object.values(days));
+  const group=key=>{const g={};for(const t of closed){const k=key(new Date(t.start*1000));(g[k]=g[k]||[]).push(t.pnl)}
+    return Object.entries(g).map(([k,a])=>[`${k} (${a.length} сд.)`,sum(a),1])};
+  const hours=d=>{const h=Math.floor(d.getHours()/4)*4;return`${h}:00–${h+4}:00`};
+  return[
+    ['Итоги, SOL',[['Реализованный PnL',net,1],['ROI по закрытым, %',100*net/sum(closed.map(t=>t.spent)),1],['Закрытых сделок',n],['Открытых позиций',open.length],['Winrate, %',f(100*wins.length/n,1)],['Средняя прибыль',gp/wins.length],['Средний убыток',-gl/loss.length],['Profit factor',f(gp/gl,2)],['Expectancy на сделку',net/n,1],['Макс. просадка',dd],['Среднее удержание, мин',f(sum(closed.map(t=>t.end-t.start))/n/60,1)],['Комиссии сети (уже в PnL)',fees]]],
+    ['Поведение',[['Повторные входы в токен',re],['Дни с переторговкой (вдвое выше медианы)',Object.values(days).filter(x=>x>2*dm).length],['Похоже на revenge: крупный вход до 15 мин после минуса',revenge],['Медианный размер позиции, SOL',size],['Пропущено переводов и нестандартных свапов',skipped]]],
+    ['По времени входа',group(hours)],
+    ['По дням недели',group(d=>['вс','пн','вт','ср','чт','пт','сб'][d.getDay()])]
+  ];
+}
+
+async function tokens(closed){
+  const by={};for(const t of closed)by[t.mint]=(by[t.mint]||0)+t.pnl;
+  const s=Object.entries(by).sort((a,b)=>b[1]-a[1]);
+  const top=s.length>10?[...s.slice(0,5),...s.slice(-5)]:s;
+  const names={};
+  try{const d=await(await fetch('https://api.dexscreener.com/tokens/v1/solana/'+top.map(x=>x[0]).join(','))).json();
+    for(const p of d)names[p.baseToken.address]=p.baseToken.symbol}catch(e){}
+  return['Лучшие и худшие токены, SOL',top.map(([m,v])=>[names[m]||m.slice(0,6),v,1])];
+}
+
+let report='';
+$('go').onclick=async()=>{
+  const w=$('w').value.trim(),k=$('k').value.trim();
+  if(!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(w)||!k){$('st').textContent='Нужны адрес кошелька и ключ Helius.';return}
+  try{localStorage.w=w;localStorage.k=k}catch(e){}
+  $('go').disabled=true;$('out').innerHTML='';$('st').textContent='Загружаю…';
+  try{
+    const{all,full}=await load(w,k,+$('n').value||30);
+    const r=analyze(all,w),sec=stats(r);
+    if(r.closed.length)sec.push(await tokens(r.closed));
+    const val=v=>typeof v==='number'?(Number.isInteger(v)?v:f(v)):v;
+    $('out').innerHTML=sec.map(([h,rows])=>`<h2>${h}</h2><table>${rows.map(([a,v,c])=>`<tr><td>${esc(a)}</td><td class="${c?(v>0?'up':v<0?'down':''):''}">${val(v)}</td></tr>`).join('')}</table>`).join('')+'<h2>Разбор с AI</h2><button id="cp">Скопировать сводку</button>';
+    report='Разбери мою торговлю мемкоинами на Solana: ошибки, закономерности, что изменить.'+(full?'':' История неполная.')+'\n'+sec.map(([h,rows])=>'\n'+h+'\n'+rows.map(([a,v])=>a+': '+val(v)).join('\n')).join('\n');
+    $('cp').onclick=()=>navigator.clipboard.writeText(report).then(()=>$('cp').textContent='Скопировано',()=>$('st').textContent='Браузер не дал скопировать.');
+    $('st').textContent=`Готово: ${all.length} транзакций.`+(full?'':' Это не вся история: увеличь число страниц, иначе ранние покупки потеряются.');
+  }catch(e){$('st').textContent=e.message}
+  $('go').disabled=false;
+};
+</script>
+</body>
+</html>
