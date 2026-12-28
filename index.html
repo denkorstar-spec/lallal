@@ -28,6 +28,9 @@ details{padding:12px 16px;margin-bottom:10px;overflow-wrap:anywhere}summary{font
 .row{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:9px 0}
 .row>b{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
 .sep{border-top:1px solid var(--line);margin:4px 0}
+input[type=date]{-webkit-appearance:none;appearance:none;display:block;min-width:0;max-width:100%;min-height:52px}
+input[type=date]::-webkit-date-and-time-value{text-align:left}
+td+td{white-space:nowrap}
 </style>
 </head>
 <body>
@@ -295,14 +298,14 @@ $('ctx').onclick=async()=>{
     const all=[...groups,...rows.map(line)];
     const sol=(v,d=5)=>Number.isFinite(v)?f(v,d)+' SOL'+money(v):'—';
     const two=(v,d)=>Number.isFinite(v)?`${f(v,d)} SOL<br><small>${money(v).replace(/[ ()]/g,'')}</small>`:'—';
-    const fee=(icon,name,v)=>`<div class="row"><span>${icon} ${name}</span><b>${two(v,6)}</b></div>`;
+    const fee=(name,v)=>`<div class="row"><span>${name}</span><b>${two(v,6)}</b></div>`;
     const card=(x,i)=>{const t=x.t,ex=v=>t.ex?v:NaN;return`<div class="tc">
-      <a class="hd" href="https://gmgn.ai/sol/token/${t.mint}" target="_blank" rel="noopener"><span class="ic">📊</span><span>${esc(x.name)} ↗<br><small class="${t.pnl>0?'up':'down'}">${sol(t.pnl)}</small></span></a>
-      <div class="box chart">${x.svg||`<p>📈<br>Графика нет: ${esc(x.why||'')}</p>`}</div>
-      ${x.svg?`<button data-sl="${i}">➕ Добавить стоп-лосс</button><p></p>`:''}
+      <a class="hd" href="https://gmgn.ai/sol/token/${t.mint}" target="_blank" rel="noopener"><span>${esc(x.name)} ↗<br><small class="${t.pnl>0?'up':'down'}">${sol(t.pnl)}</small></span></a>
+      <div class="box chart">${x.svg||`<p>Графика нет: ${esc(x.why||'')}</p>`}</div>
+      ${x.svg?`<button data-sl="${i}">Добавить стоп-лосс</button><p></p>`:''}
       <div class="box">${(t.steps||[]).map(([ts,q,v])=>`<div class="row"><span><b class="${q>0?'up':'down'}">${q>0?'Купил':'Продал'}</b><br><small>${new Date(ts*1000).toLocaleString('ru',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}</small></span><b>${two(Math.abs(v),5)}</b></div>`).join('')}
-        <div class="sep"></div>${fee('🪙','Комиссия GMGN (1%)',ex(t.gm))}${fee('💡','Tips (Jito и другие)',ex(t.tip))}${fee('👛','Площадка и прочее',ex(Math.max(0,t.extra-t.gm-t.tip)))}
-        <div class="sep"></div>${fee('✅','Всего сверх сети',ex(t.extra))}${fee('⛽','Комиссия сети',t.fee)}</div>
+        <div class="sep"></div>${fee('Комиссия GMGN (1%)',ex(t.gm))}${fee('Tips (Jito и другие)',ex(t.tip))}${fee('Площадка и прочее',ex(Math.max(0,t.extra-t.gm-t.tip)))}
+        <div class="sep"></div>${fee('Всего сверх сети',ex(t.extra))}${fee('Комиссия сети',t.fee)}</div>
       <details><summary>Метрики входа</summary><p>${esc(line(x))}</p></details></div>`};
     $('cx').innerHTML=groups.map(g=>`<p>${esc(g)}</p>`).join('')+rows.map(card).join('')+'<button id="cc">Скопировать разбор</button><button id="cg">Скопировать графики (CSV)</button>';
     $('cx').onclick=e=>{
