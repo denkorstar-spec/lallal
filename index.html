@@ -401,7 +401,7 @@ $('chk').onclick=async()=>{
 <h2>Симулятор баланса</h2>
 <div class="box">
 <p>Стартовый баланс, $</p><input id="bal" type="number" step="any" value="10">
-<p>Сумма на один колл, $</p><input id="size" type="number" step="any" value="0.1">
+<p>На один колл, % от текущего баланса (сложный процент)</p><input id="size" type="number" step="any" value="10">
 <p>Комиссия и проскальзывание на одну сторону, %</p><input id="fp" type="number" step="any" value="3">
 <p>Сеть и tip за транзакцию, $</p><input id="net" type="number" step="any" value="0.0015">
 <button id="sim">Прогнать баланс</button>
@@ -412,11 +412,12 @@ $('chk').onclick=async()=>{
 <script>
 $('sim').onclick=async()=>{
   if(!window.OK||!OK.length){$('simo').textContent='Сначала нажми «Проверить коллы».';return}
-  const start=+$('bal').value,size=+$('size').value,fp=(+$('fp').value||0)/100,net=+$('net').value||0;
-  if(!(start>0&&size>0)){$('simo').textContent='Введи баланс и сумму на колл.';return}
+  const start=+$('bal').value,part=+$('size').value/100,fp=(+$('fp').value||0)/100,net=+$('net').value||0;
+  if(!(start>0&&part>0&&part<=1)){$('simo').textContent='Введи баланс и процент от 1 до 100.';return}
   let b=start,peak=start,dd=0,n=0,wins=0,costs=0;const curve=[b];
   for(const r of OK){
-    if(b<size+2*net)break;
+    const size=b*part;
+    if(b<size+2*net||size<=2*net)break;
     const gross=size*(1+r.res/100),out=size*(1-fp)*(1+r.res/100)*(1-fp),pnl=out-size-2*net;
     b+=pnl;costs+=gross-out+2*net;n++;if(pnl>0)wins++;
     peak=Math.max(peak,b);dd=Math.max(dd,peak-b);curve.push(b);
