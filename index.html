@@ -201,6 +201,8 @@ $('go').onclick=async()=>{
 <h2>Контекст входов</h2>
 <p>Сначала нажми «Посчитать». Бесплатный лимит GeckoTerminal: около 5 запросов в минуту, так что 20 сделок займут минут пять. Экран не гаси.</p>
 <input id="cn" type="number" value="20" min="1" aria-label="Сколько последних сделок">
+<p>Стоп-лосс для проверки, %:</p>
+<input id="slp" type="number" value="30" min="1" max="99">
 <button id="ctx">Разобрать последние сделки</button>
 <p id="cst" role="status"></p>
 <div id="cx"></div>
@@ -257,7 +259,7 @@ $('ctx').onclick=async()=>{
         if(past.length>14)x.atr=100*sum(past.slice(-14).map((k,j)=>{const pc=past[past.length-15+j][4];return Math.max(k[2]-k[3],Math.abs(k[2]-pc),Math.abs(k[3]-pc))}))/14/last;
       }
       const exit=c.filter(k=>k[0]<=t.end).pop(),after=c.filter(k=>k[0]>t.end);
-      const win=c.filter(k=>k[0]>=t.start-3600&&k[0]<=t.end+3600);x.svg=chart(win,t);
+      const win=c.filter(k=>k[0]>=t.start-3600&&k[0]<=t.end+3600);x.svg=chart(win,t);x.win=win;
       x.csv=`# token=${x.name} mint=${t.mint} pnl_sol=${t.pnl.toFixed(6)} entry_utc=${new Date(t.start*1000).toISOString()}\nmin_from_entry,open_usd,high_usd,low_usd,close_usd,volume_usd,event\n`+win.map(k=>{
         const ev=(t.steps||[]).filter(([ts])=>ts>=k[0]&&ts<k[0]+300).map(([ts,q,sol])=>(q>0?'buy:':'sell:')+Math.abs(sol).toFixed(6)+'SOL').join(';');
         return[Math.round((k[0]-t.start)/60),...k.slice(1,5).map(v=>+v.toPrecision(5)),Math.round(k[5]),ev].join(',')}).join('\n');x.liq=p.liquidity?.usd;x.tx=p.txns?.h24;
@@ -272,7 +274,14 @@ $('ctx').onclick=async()=>{
       group('По возрасту',x=>Number.isNaN(x.age)?'нет данных':x.age<15?'до 15 мин':x.age<60?'15–60 мин':x.age<1440?'1–24 ч':'старше суток'),
       group('По RSI',x=>!Number.isFinite(x.rsi)?'нет данных':x.rsi>70?'выше 70':x.rsi<30?'ниже 30':'30–70')];
     const all=[...groups,...rows.map(line)];
-    $('cx').innerHTML=all.map((s,i)=>`<p>${esc(s)}</p>`+(rows[i-groups.length]?.svg||'')).join('')+'<button id="cc">Скопировать разбор</button><button id="cg">Скопировать графики (CSV)</button>';
+    $('cx').innerHTML=all.map((s,i)=>`<p>${esc(s)}</p>`+(rows[i-groups.length]?.svg?`<div>${rows[i-groups.length].svg}</div><button data-sl="${i-groups.length}">Показать стоп-лосс</button><p></p><p><a href="https://gmgn.ai/sol/token/${rows[i-groups.length].t.mint}" target="_blank" rel="noopener">Открыть в GMGN</a></p>`:'')).join('')+'<button id="cc">Скопировать разбор</button><button id="cg">Скопировать графики (CSV)</button>';
+    $('cx').onclick=e=>{
+      const b=e.target.closest('[data-sl]');if(!b)return;
+      const x=rows[b.dataset.sl],t=x.t,pc=Math.abs(+$('slp').value)||30,level=x.in*(1-pc/100);
+      const hit=x.win.find(k=>k[0]>t.start&&k[0]<=t.end&&k[3]<=level);
+      b.previousElementSibling.innerHTML=chart(x.win,t,level);
+      b.nextElementSibling.textContent=`Стоп -${pc}% ($${level.toPrecision(3)}): `+(hit?`сработал бы через ${Math.round((hit[0]-t.start)/60)} мин, PnL около ${f(-pc/100*t.spent,5)} SOL вместо ${f(t.pnl,5)}`:'по 5-минутным свечам не сработал бы');
+    };
     $('cg').onclick=()=>navigator.clipboard.writeText('5-минутные свечи вокруг моих сделок на Solana, event = мои покупки и продажи.\n\n'+rows.filter(r=>r.csv).map(r=>r.csv).join('\n\n')).then(()=>$('cg').textContent='Скопировано',()=>$('cst').textContent='Браузер не дал скопировать.');
     const text=report+'\n\nКонтекст входов\n'+all.join('\n');
     $('cc').onclick=()=>navigator.clipboard.writeText(text).then(()=>$('cc').textContent='Скопировано');
@@ -288,12 +297,13 @@ $('ctx').onclick=async()=>{
 <button id="chk">Проверить холдеров, дева и бандл</button>
 <div id="tk"></div>
 <script>
-function chart(c,t){
+function chart(c,t,stop){
   if(c.length<2)return'';
-  const x0=c[0][0],x1=c[c.length-1][0],lo=Math.min(...c.map(k=>k[4])),hi=Math.max(...c.map(k=>k[4]));
+  const x0=c[0][0],x1=c[c.length-1][0],lo=Math.min(...c.map(k=>k[4]),...(stop?[stop]:[])),hi=Math.max(...c.map(k=>k[4]));
   const X=v=>(300*(v-x0)/(x1-x0)).toFixed(1),Y=v=>(85-80*(v-lo)/(hi-lo||1)).toFixed(1);
   const marks=(t.steps||[]).map(([ts,q])=>`<line x1="${X(ts)}" x2="${X(ts)}" y1="0" y2="90" stroke="var(--${q>0?'up':'down'})"/>`).join('');
-  return`<svg viewBox="0 0 300 90" width="100%">${marks}<polyline fill="none" stroke="currentColor" points="${c.map(k=>X(k[0])+','+Y(k[4])).join(' ')}"/></svg>`;
+  const sl=stop?`<line x1="0" x2="300" y1="${Y(stop)}" y2="${Y(stop)}" stroke="var(--down)" stroke-dasharray="6 4"/>`:'';
+  return`<svg viewBox="0 0 300 90" width="100%">${marks}${sl}<polyline fill="none" stroke="currentColor" points="${c.map(k=>X(k[0])+','+Y(k[4])).join(' ')}"/></svg>`;
 }
 $('ls').onclick=()=>{
   if(!window.R){$('lst').textContent='Сначала посчитай кошелёк.';return}
