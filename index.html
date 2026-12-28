@@ -24,6 +24,8 @@ td+td{text-align:right;font-variant-numeric:tabular-nums}
 <input id="k" type="password" placeholder="API-ключ Helius">
 <input id="n" type="number" value="30" min="1" aria-label="Сколько страниц по 100 транзакций">
 <p>Последнее поле: сколько страниц по 100 транзакций грузить. Приватный ключ и сид сюда не вводить.</p>
+<p>Сравнить до и после даты (необязательно):</p>
+<input id="since" type="date">
 <button id="go">Посчитать</button>
 <p id="st" role="status"></p>
 <div id="out"></div>
@@ -54,7 +56,7 @@ async function load(w,key,pages){
   return{all,full:false};
 }
 
-function analyze(txs,w){
+function analyze(txs,w,solAt){
   const big=[];
   const pos={},closed=[];let skipped=0,fees=0,dep=0;
   txs.sort((a,b)=>a.timestamp-b.timestamp);
@@ -73,17 +75,22 @@ function analyze(txs,w){
         if(c.mint===WSOL)sol+=q;else tok[c.mint]=(tok[c.mint]||0)+q;
       }
     }
+    const usdc=sum(STABLE.map(x=>tok[x]||0)),other=Object.keys(tok).filter(x=>tok[x]&&!STABLE.includes(x));
+    if(usdc&&other.length){const px=solAt&&solAt(tx.timestamp);if(px){sol+=usdc/px;STABLE.forEach(x=>delete tok[x])}}
     const m=Object.keys(tok).filter(x=>tok[x]);
+    // сумма свопа по пулу WSOL: всё сверх неё и комиссии сети ушло терминалу, в tips и площадке
+    let amm=0;for(const a of tx.accountData||[])for(const c of a.tokenBalanceChanges||[])if(c.mint===WSOL&&c.userAccount!==w)amm=Math.max(amm,Math.abs(c.rawTokenAmount.tokenAmount/1e9));
+    const extra=amm&&!usdc?Math.max(0,(sol<0?-sol-amm:amm-sol)-(tx.feePayer===w?tx.fee/1e9:0)):NaN;
     if(!m.length)continue;
     if(m.length>1||STABLE.includes(m[0])){skipped++;continue}
     const mint=m[0],q=tok[mint];let p=pos[mint];
     if(q>0&&sol<0){
       if(!p)p=pos[mint]={mint,qty:0,max:0,cost:0,spent:0,pnl:0,start:tx.timestamp};
-      p.qty+=q;p.max=Math.max(p.max,p.qty);p.cost-=sol;p.spent-=sol;p.fee=(p.fee||0)+tx.fee/1e9;
+      p.qty+=q;p.max=Math.max(p.max,p.qty);p.cost-=sol;p.spent-=sol;if(extra>=0){p.extra=(p.extra||0)+extra;p.ex=1}p.fee=(p.fee||0)+tx.fee/1e9;
     }else if(q<0&&p){
       const sold=Math.min(-q,p.qty),part=sold/p.qty,c=p.cost*part;
       if(sol>0)p.pnl+=sol*(sold/-q)-c;else{p.spent-=c;skipped++}
-      p.cost-=c;p.qty-=sold;p.fee=(p.fee||0)+tx.fee/1e9;
+      p.cost-=c;p.qty-=sold;if(extra>=0){p.extra=(p.extra||0)+extra;p.ex=1}p.fee=(p.fee||0)+tx.fee/1e9;
       if(p.qty<=p.max*0.001){if(p.spent>1e-9)closed.push({...p,end:tx.timestamp});delete pos[mint]}
     }else skipped++;
   }
@@ -100,22 +107,26 @@ function stats({closed,open,skipped,fees,dep,big}){
   for(const t of closed){eq+=t.pnl;peak=Math.max(peak,eq);dd=Math.max(dd,peak-eq)}
   const size=med(closed.map(t=>t.spent)),days={},seen={};
   const all=[...closed,...open].sort((a,b)=>a.start-b.start);
-  let re=0,revenge=0;
+  let re=0,revenge=0,reP=0,rvP=0;
   for(const t of all){
     const d=new Date(t.start*1000).toDateString();days[d]=(days[d]||0)+1;
-    if(seen[t.mint])re++;seen[t.mint]=1;
+    if(seen[t.mint]){re++;reP+=t.pnl||0}seen[t.mint]=1;
     const prev=closed.filter(c=>c.end<=t.start).pop();
-    if(prev&&prev.pnl<0&&t.start-prev.end<900&&t.spent>size*1.5)revenge++;
+    if(prev&&prev.pnl<0&&t.start-prev.end<900&&t.spent>size*1.5){revenge++;rvP+=t.pnl||0}
   }
   const dm=med(Object.values(days));
-  const group=key=>{const g={};for(const t of closed){const k=key(new Date(t.start*1000));(g[k]=g[k]||[]).push(t.pnl)}
+  const group=key=>{const g={};for(const t of closed){const k=key(new Date(t.start*1000),t);(g[k]=g[k]||[]).push(t.pnl)}
     return Object.entries(g).map(([k,a])=>[`${k} (${a.length} сд.)`,sum(a),1])};
   const hours=d=>{const h=Math.floor(d.getHours()/4)*4;return`${h}:00–${h+4}:00`};
   return[
     ['Итоги, SOL',[['Реализованный PnL',net,1],['ROI по закрытым, %',100*net/sum(closed.map(t=>t.spent)),1],['Закрытых сделок',n],['Открытых позиций',open.length],['Winrate, %',f(100*wins.length/n,1)],['Средняя прибыль',gp/wins.length],['Средний убыток',-gl/loss.length],['Profit factor',f(gp/gl,2)],['Expectancy на сделку',net/n,1],['Макс. просадка',dd],['Среднее удержание, мин',f(sum(closed.map(t=>t.end-t.start))/n/60,1)],['Комиссии сети (уже в PnL)',fees],['Депозиты за аккаунты (не в PnL)',dep]]],
-    ['Поведение',[['Повторные входы в токен',re],['Дни с переторговкой (вдвое выше медианы)',Object.values(days).filter(x=>x>2*dm).length],['Похоже на revenge: крупный вход до 15 мин после минуса',revenge],['Медианный размер позиции, SOL',size],['Пропущено переводов и нестандартных свапов',skipped]]],
+    ['Поведение',[['Повторные входы в токен',re],['PnL повторных входов, SOL',reP,1],['Дни с переторговкой (вдвое выше медианы)',Object.values(days).filter(x=>x>2*dm).length],['Похоже на revenge: крупный вход до 15 мин после минуса',revenge],['PnL revenge-входов, SOL',rvP,1],['Медианный размер позиции, SOL',size],['Пропущено переводов и нестандартных свапов',skipped]]],
     ['Дорогие комиссии (больше 0.001 SOL)',[['Транзакций',big.length],['Переплачено, SOL',sum(big)]]],
     ['Симуляция стопа -30% (верхняя оценка)',[['Сделок, где сработал бы',cut],['PnL со стопом, SOL',simNet,1],['Разница с фактом, SOL',simNet-sum(closed.map(t=>t.pnl)),1]]],
+    ['Издержки сверх комиссии сети',[['Терминал, tips, площадка, SOL',sum(closed.map(t=>t.extra||0))],['Сделок, где удалось посчитать',closed.filter(t=>t.ex).length]]],
+    ['По времени удержания',group((d,t)=>{const m=(t.end-t.start)/60;return m<2?'до 2 мин':m<10?'2–10 мин':m<60?'10–60 мин':'больше часа'})],
+    ['По размеру позиции',group((d,t)=>t.spent<=size*1.5?'обычный':t.spent<=size*3?'крупный (1.5–3x)':'очень крупный (3x+)')],
+    ['По сессиям (UTC)',group(d=>{const h=d.getUTCHours();return h<7?'Азия 00–07':h<13?'Европа 07–13':h<21?'США 13–21':'ночь 21–00'})],
     ['По времени входа',group(hours)],
     ['По дням недели',group(d=>['вс','пн','вт','ср','чт','пт','сб'][d.getDay()])]
   ];
@@ -131,12 +142,30 @@ async function tokens(closed){
   return['Лучшие и худшие токены, SOL',top.map(([m,v])=>[names[m]||m.slice(0,6),v,1])];
 }
 
-let report='',usd=NaN;
+let report='',usd=NaN,solPool='';
+async function solHistory(txs){
+  const need=txs.some(tx=>{const m=(tx.accountData||[]).flatMap(a=>a.tokenBalanceChanges||[]).map(c=>c.mint);return m.some(x=>STABLE.includes(x))&&m.some(x=>x!==WSOL&&!STABLE.includes(x))});
+  if(!need||!solPool)return null;
+  try{const d=await(await fetch(`https://api.geckoterminal.com/api/v2/networks/solana/pools/${solPool}/ohlcv/hour?limit=1000&currency=usd&token=${WSOL}`)).json();
+    const c=d.data.attributes.ohlcv_list;
+    return ts=>c.find(k=>k[0]<=ts&&ts-k[0]<7200)?.[4]}catch(e){return null}
+}
+async function openRows(open){
+  let pairs=[];const m=open.map(p=>p.mint);
+  try{for(let i=0;i<m.length;i+=30)pairs.push(...await(await fetch('https://api.dexscreener.com/tokens/v1/solana/'+m.slice(i,i+30).join(','))).json())}catch(e){}
+  let total=0,no=0;const rows=[];
+  for(const o of open){
+    const q=pairs.filter(p=>p.baseToken.address===o.mint&&p.quoteToken.address===WSOL).sort((a,b)=>(b.liquidity?.usd||0)-(a.liquidity?.usd||0))[0];
+    if(!q){no++;continue}
+    const v=o.qty*q.priceNative-o.cost;total+=v;rows.push([q.baseToken.symbol,v,1]);
+  }
+  return['Открытые позиции (нереализованный PnL), SOL',[['Всего',total,1],['Без цены',no],...rows.slice(0,10)]];
+}
 const money=v=>Number.isFinite(usd)&&Number.isFinite(v)?` ($${f(v*usd,2)})`:'';
 async function rate(){
   try{const d=await(await fetch('https://api.dexscreener.com/tokens/v1/solana/'+WSOL)).json();
     const p=d.filter(x=>x.baseToken.address===WSOL&&STABLE.includes(x.quoteToken.address)).sort((a,b)=>(b.liquidity?.usd||0)-(a.liquidity?.usd||0))[0];
-    usd=p?+p.priceUsd:NaN}catch(e){}
+    usd=p?+p.priceUsd:NaN;solPool=p?.pairAddress||''}catch(e){}
 }
 $('go').onclick=async()=>{
   const w=$('w').value.trim(),k=$('k').value.trim();
@@ -145,9 +174,15 @@ $('go').onclick=async()=>{
   $('go').disabled=true;$('out').innerHTML='';$('st').textContent='Загружаю…';
   try{
     const{all,full}=await load(w,k,+$('n').value||30);
-    const r=analyze(all,w),sec=stats(r);window.R=r;$('cx').innerHTML='';
-    if(r.closed.length)sec.push(await tokens(r.closed));
     await rate();
+    const r=analyze(all,w,await solHistory(all)),sec=stats(r);window.R=r;$('cx').innerHTML='';
+    if(r.closed.length)sec.push(await tokens(r.closed));
+    if(r.open.length)sec.push(await openRows(r.open));
+    const since=$('since').value;
+    if(since){const d=new Date(since+'T00:00').getTime()/1000;
+      for(const[name,list]of[['До '+since,r.closed.filter(t=>t.start<d)],['С '+since,r.closed.filter(t=>t.start>=d)]]){
+        const gp=sum(list.filter(t=>t.pnl>0).map(t=>t.pnl)),gl=gp-sum(list.map(t=>t.pnl));
+        sec.push([name,[['Сделок',list.length],['PnL, SOL',gp-gl,1],['Winrate, %',f(100*list.filter(t=>t.pnl>0).length/list.length,1)],['Profit factor',f(gp/gl,2)]]])}}
     const val=(v,a)=>typeof v!=='number'?v:Number.isInteger(v)?v:a.startsWith('ROI')?f(v,1):f(v,4)+money(v);
     $('out').innerHTML=sec.map(([h,rows])=>`<h2>${h}</h2><table>${rows.map(([a,v,c])=>`<tr><td>${esc(a)}</td><td class="${c?(v>0?'up':v<0?'down':''):''}">${val(v,a)}</td></tr>`).join('')}</table>`).join('')+'<h2>Разбор с AI</h2><button id="cp">Скопировать сводку</button>';
     report='Разбери мою торговлю мемкоинами на Solana: ошибки, закономерности, что изменить.'+(full?'':' История неполная.')+'\n'+sec.map(([h,rows])=>'\n'+h+'\n'+rows.map(([a,v])=>a+': '+val(v,a)).join('\n')).join('\n');
