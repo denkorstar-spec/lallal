@@ -55,10 +55,11 @@ async function load(w,key,pages){
 }
 
 function analyze(txs,w){
+  const big=[];
   const pos={},closed=[];let skipped=0,fees=0,dep=0;
   txs.sort((a,b)=>a.timestamp-b.timestamp);
   for(const tx of txs){
-    if(tx.feePayer===w)fees+=tx.fee/1e9;
+    if(tx.feePayer===w){fees+=tx.fee/1e9;if(tx.fee>1e6)big.push(tx.fee/1e9)}
     if(tx.transactionError)continue;
     let sol=0;const tok={};
     for(const a of tx.accountData||[]){
@@ -78,18 +79,21 @@ function analyze(txs,w){
     const mint=m[0],q=tok[mint];let p=pos[mint];
     if(q>0&&sol<0){
       if(!p)p=pos[mint]={mint,qty:0,max:0,cost:0,spent:0,pnl:0,start:tx.timestamp};
-      p.qty+=q;p.max=Math.max(p.max,p.qty);p.cost-=sol;p.spent-=sol;
+      p.qty+=q;p.max=Math.max(p.max,p.qty);p.cost-=sol;p.spent-=sol;p.fee=(p.fee||0)+tx.fee/1e9;
     }else if(q<0&&p){
       const sold=Math.min(-q,p.qty),part=sold/p.qty,c=p.cost*part;
       if(sol>0)p.pnl+=sol*(sold/-q)-c;else{p.spent-=c;skipped++}
-      p.cost-=c;p.qty-=sold;
+      p.cost-=c;p.qty-=sold;p.fee=(p.fee||0)+tx.fee/1e9;
       if(p.qty<=p.max*0.001){if(p.spent>1e-9)closed.push({...p,end:tx.timestamp});delete pos[mint]}
     }else skipped++;
   }
-  return{closed,open:Object.values(pos),skipped,fees,dep};
+  return{closed,open:Object.values(pos),skipped,fees,dep,big};
 }
 
-function stats({closed,open,skipped,fees,dep}){
+function stats({closed,open,skipped,fees,dep,big}){
+  // стоп режет только убыток по цене; комиссии сети он не уменьшает
+  let cut=0,simNet=0;
+  for(const t of closed){const lim=-0.3*(t.spent-t.fee),px=t.pnl+t.fee;if(px<lim){cut++;simNet+=lim-t.fee}else simNet+=t.pnl}
   const wins=closed.filter(t=>t.pnl>0),loss=closed.filter(t=>t.pnl<=0);
   const gp=sum(wins.map(t=>t.pnl)),gl=-sum(loss.map(t=>t.pnl)),net=gp-gl,n=closed.length;
   let eq=0,peak=0,dd=0;
@@ -110,6 +114,8 @@ function stats({closed,open,skipped,fees,dep}){
   return[
     ['Итоги, SOL',[['Реализованный PnL',net,1],['ROI по закрытым, %',100*net/sum(closed.map(t=>t.spent)),1],['Закрытых сделок',n],['Открытых позиций',open.length],['Winrate, %',f(100*wins.length/n,1)],['Средняя прибыль',gp/wins.length],['Средний убыток',-gl/loss.length],['Profit factor',f(gp/gl,2)],['Expectancy на сделку',net/n,1],['Макс. просадка',dd],['Среднее удержание, мин',f(sum(closed.map(t=>t.end-t.start))/n/60,1)],['Комиссии сети (уже в PnL)',fees],['Депозиты за аккаунты (не в PnL)',dep]]],
     ['Поведение',[['Повторные входы в токен',re],['Дни с переторговкой (вдвое выше медианы)',Object.values(days).filter(x=>x>2*dm).length],['Похоже на revenge: крупный вход до 15 мин после минуса',revenge],['Медианный размер позиции, SOL',size],['Пропущено переводов и нестандартных свапов',skipped]]],
+    ['Дорогие комиссии (больше 0.001 SOL)',[['Транзакций',big.length],['Переплачено, SOL',sum(big)]]],
+    ['Симуляция стопа -30% (верхняя оценка)',[['Сделок, где сработал бы',cut],['PnL со стопом, SOL',simNet,1],['Разница с фактом, SOL',simNet-sum(closed.map(t=>t.pnl)),1]]],
     ['По времени входа',group(hours)],
     ['По дням недели',group(d=>['вс','пн','вт','ср','чт','пт','сб'][d.getDay()])]
   ];
