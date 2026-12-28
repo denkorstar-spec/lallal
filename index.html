@@ -15,6 +15,12 @@ button{background:var(--act);border:0;color:var(--card);font-weight:600}
 table{width:100%;border-collapse:collapse;background:var(--card);border-radius:8px}
 td{padding:8px 10px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
 td+td{text-align:right;font-variant-numeric:tabular-nums}
+.tc{margin:24px 0}.hd{display:flex;gap:14px;align-items:center;color:var(--ink);text-decoration:none;font-size:20px;font-weight:700;margin-bottom:12px}
+.ic{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:12px 16px;font-size:26px}
+.box{background:var(--card);border:1px solid var(--line);border-radius:24px;padding:14px;margin-bottom:10px;box-shadow:0 6px 18px #2030601a}
+.chart{min-height:180px;display:flex;align-items:center;justify-content:center;text-align:center}
+.tc button{background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:24px;padding:16px;text-align:left}
+.row{display:flex;justify-content:space-between;gap:10px;padding:8px 0}.row b{white-space:nowrap}.sep{border-top:1px solid var(--line)}
 .up{color:var(--up)}.down{color:var(--down)}p{color:var(--mute)}
 </style>
 </head>
@@ -279,7 +285,17 @@ $('ctx').onclick=async()=>{
       group('По возрасту',x=>Number.isNaN(x.age)?'нет данных':x.age<15?'до 15 мин':x.age<60?'15–60 мин':x.age<1440?'1–24 ч':'старше суток'),
       group('По RSI',x=>!Number.isFinite(x.rsi)?'нет данных':x.rsi>70?'выше 70':x.rsi<30?'ниже 30':'30–70')];
     const all=[...groups,...rows.map(line)];
-    $('cx').innerHTML=all.map((s,i)=>`<p>${esc(s)}</p>`+(rows[i-groups.length]?.svg?`<div>${rows[i-groups.length].svg}</div><button data-sl="${i-groups.length}">Показать стоп-лосс</button><p></p><p><a href="https://gmgn.ai/sol/token/${rows[i-groups.length].t.mint}" target="_blank" rel="noopener">Открыть в GMGN</a></p>`:rows[i-groups.length]?`<p>Графика нет: ${rows[i-groups.length].why}</p>`:'')).join('')+'<button id="cc">Скопировать разбор</button><button id="cg">Скопировать графики (CSV)</button>';
+    const sol=(v,d=5)=>Number.isFinite(v)?f(v,d)+' SOL'+money(v):'—';
+    const fee=(icon,name,v)=>`<div class="row"><span>${icon} ${name}</span><b>${sol(v,6)}</b></div>`;
+    const card=(x,i)=>{const t=x.t,ex=v=>t.ex?v:NaN;return`<div class="tc">
+      <a class="hd" href="https://gmgn.ai/sol/token/${t.mint}" target="_blank" rel="noopener"><span class="ic">📊</span><span>${esc(x.name)} ↗<br><small class="${t.pnl>0?'up':'down'}">${sol(t.pnl)}</small></span></a>
+      <div class="box chart">${x.svg||`<p>📈<br>Графика нет: ${esc(x.why||'')}</p>`}</div>
+      ${x.svg?`<button data-sl="${i}">➕ Добавить стоп-лосс</button><p></p>`:''}
+      <div class="box">${(t.steps||[]).map(([ts,q,v])=>`<div>📅 ${new Date(ts*1000).toLocaleString('ru')}: ${q>0?'купил':'продал'} на ${sol(Math.abs(v))}</div>`).join('')}
+        <div class="sep"></div>${fee('🪙','Комиссия GMGN (1%)',ex(t.gm))}${fee('💡','Tips (Jito и другие)',ex(t.tip))}${fee('👛','Площадка и прочее',ex(Math.max(0,t.extra-t.gm-t.tip)))}
+        <div class="sep"></div>${fee('✅','Всего сверх сети',ex(t.extra))}${fee('⛽','Комиссия сети',t.fee)}</div>
+      <details><summary>Метрики входа</summary><p>${esc(line(x))}</p></details></div>`};
+    $('cx').innerHTML=groups.map(g=>`<p>${esc(g)}</p>`).join('')+rows.map(card).join('')+'<button id="cc">Скопировать разбор</button><button id="cg">Скопировать графики (CSV)</button>';
     $('cx').onclick=e=>{
       const b=e.target.closest('[data-sl]');if(!b)return;
       const x=rows[b.dataset.sl],t=x.t,pc=Math.abs(+$('slp').value)||30,level=x.in*(1-pc/100);
