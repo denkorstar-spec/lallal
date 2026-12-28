@@ -80,17 +80,20 @@ function analyze(txs,w,solAt){
     const m=Object.keys(tok).filter(x=>tok[x]);
     // сумма свопа по пулу WSOL: всё сверх неё и комиссии сети ушло терминалу, в tips и площадке
     let amm=0;for(const a of tx.accountData||[])for(const c of a.tokenBalanceChanges||[])if(c.mint===WSOL&&c.userAccount!==w)amm=Math.max(amm,Math.abs(c.rawTokenAmount.tokenAmount/1e9));
+    // комиссия GMGN = 1% от свопа, tip = круглый перевод (кратно 1000 лампортов)
+    let gm=0,tip=0;for(const a of tx.accountData||[]){const n=a.nativeBalanceChange;if(a.account===w||(a.tokenBalanceChanges||[]).length||n<=0)continue;
+      if(amm&&Math.abs(n/(amm*1e9)-0.01)<0.0005)gm+=n/1e9;else if(n%1000===0&&n%2575!==0)tip+=n/1e9}
     const extra=amm&&!usdc?Math.max(0,(sol<0?-sol-amm:amm-sol)-(tx.feePayer===w?tx.fee/1e9:0)):NaN;
     if(!m.length)continue;
     if(m.length>1||STABLE.includes(m[0])){skipped++;continue}
     const mint=m[0],q=tok[mint];let p=pos[mint];
     if(q>0&&sol<0){
       if(!p)p=pos[mint]={mint,qty:0,max:0,cost:0,spent:0,pnl:0,start:tx.timestamp};
-      p.qty+=q;p.max=Math.max(p.max,p.qty);p.cost-=sol;p.spent-=sol;if(extra>=0){p.extra=(p.extra||0)+extra;p.ex=1}p.fee=(p.fee||0)+tx.fee/1e9;
+      p.qty+=q;p.max=Math.max(p.max,p.qty);p.cost-=sol;p.spent-=sol;(p.steps=p.steps||[]).push([tx.timestamp,q,sol]);if(extra>=0){p.extra=(p.extra||0)+extra;p.gm=(p.gm||0)+gm;p.tip=(p.tip||0)+tip;p.ex=1}p.fee=(p.fee||0)+tx.fee/1e9;
     }else if(q<0&&p){
       const sold=Math.min(-q,p.qty),part=sold/p.qty,c=p.cost*part;
       if(sol>0)p.pnl+=sol*(sold/-q)-c;else{p.spent-=c;skipped++}
-      p.cost-=c;p.qty-=sold;if(extra>=0){p.extra=(p.extra||0)+extra;p.ex=1}p.fee=(p.fee||0)+tx.fee/1e9;
+      p.cost-=c;p.qty-=sold;(p.steps=p.steps||[]).push([tx.timestamp,q,sol]);if(extra>=0){p.extra=(p.extra||0)+extra;p.gm=(p.gm||0)+gm;p.tip=(p.tip||0)+tip;p.ex=1}p.fee=(p.fee||0)+tx.fee/1e9;
       if(p.qty<=p.max*0.001){if(p.spent>1e-9)closed.push({...p,end:tx.timestamp});delete pos[mint]}
     }else skipped++;
   }
@@ -123,7 +126,7 @@ function stats({closed,open,skipped,fees,dep,big}){
     ['Поведение',[['Повторные входы в токен',re],['PnL повторных входов, SOL',reP,1],['Дни с переторговкой (вдвое выше медианы)',Object.values(days).filter(x=>x>2*dm).length],['Похоже на revenge: крупный вход до 15 мин после минуса',revenge],['PnL revenge-входов, SOL',rvP,1],['Медианный размер позиции, SOL',size],['Пропущено переводов и нестандартных свапов',skipped]]],
     ['Дорогие комиссии (больше 0.001 SOL)',[['Транзакций',big.length],['Переплачено, SOL',sum(big)]]],
     ['Симуляция стопа -30% (верхняя оценка)',[['Сделок, где сработал бы',cut],['PnL со стопом, SOL',simNet,1],['Разница с фактом, SOL',simNet-sum(closed.map(t=>t.pnl)),1]]],
-    ['Издержки сверх комиссии сети',[['Терминал, tips, площадка, SOL',sum(closed.map(t=>t.extra||0))],['Сделок, где удалось посчитать',closed.filter(t=>t.ex).length]]],
+    ['Издержки сверх комиссии сети',[['Комиссия GMGN (1%), SOL',sum(closed.map(t=>t.gm||0))],['Tips (Jito и другие), SOL',sum(closed.map(t=>t.tip||0))],['Площадка и прочее, SOL',Math.max(0,sum(closed.map(t=>(t.extra||0)-(t.gm||0)-(t.tip||0))))],['Всего, SOL',sum(closed.map(t=>t.extra||0))],['Сделок, где удалось посчитать',closed.filter(t=>t.ex).length]]],
     ['По времени удержания',group((d,t)=>{const m=(t.end-t.start)/60;return m<2?'до 2 мин':m<10?'2–10 мин':m<60?'10–60 мин':'больше часа'})],
     ['По размеру позиции',group((d,t)=>t.spent<=size*1.5?'обычный':t.spent<=size*3?'крупный (1.5–3x)':'очень крупный (3x+)')],
     ['По сессиям (UTC)',group(d=>{const h=d.getUTCHours();return h<7?'Азия 00–07':h<13?'Европа 07–13':h<21?'США 13–21':'ночь 21–00'})],
@@ -183,6 +186,8 @@ $('go').onclick=async()=>{
       for(const[name,list]of[['До '+since,r.closed.filter(t=>t.start<d)],['С '+since,r.closed.filter(t=>t.start>=d)]]){
         const gp=sum(list.filter(t=>t.pnl>0).map(t=>t.pnl)),gl=gp-sum(list.map(t=>t.pnl));
         sec.push([name,[['Сделок',list.length],['PnL, SOL',gp-gl,1],['Winrate, %',f(100*list.filter(t=>t.pnl>0).length/list.length,1)],['Profit factor',f(gp/gl,2)]]])}}
+    try{const prev=JSON.parse(localStorage.last||'null');if(prev&&prev.w===w)sec.push(['Прошлый запуск '+prev.d,prev.rows]);
+      localStorage.last=JSON.stringify({w,d:new Date().toLocaleDateString('ru'),rows:sec[0][1].slice(0,6)})}catch(e){}
     const val=(v,a)=>typeof v!=='number'?v:Number.isInteger(v)?v:a.startsWith('ROI')?f(v,1):f(v,4)+money(v);
     $('out').innerHTML=sec.map(([h,rows])=>`<h2>${h}</h2><table>${rows.map(([a,v,c])=>`<tr><td>${esc(a)}</td><td class="${c?(v>0?'up':v<0?'down':''):''}">${val(v,a)}</td></tr>`).join('')}</table>`).join('')+'<h2>Разбор с AI</h2><button id="cp">Скопировать сводку</button>';
     report='Разбери мою торговлю мемкоинами на Solana: ошибки, закономерности, что изменить.'+(full?'':' История неполная.')+'\n'+sec.map(([h,rows])=>'\n'+h+'\n'+rows.map(([a,v])=>a+': '+val(v,a)).join('\n')).join('\n');
@@ -247,12 +252,16 @@ $('ctx').onclick=async()=>{
         if(cl.length>=21)x.up=ema(cl,9)>ema(cl,21);
         if(vol)x.vw=last>sum(past.map(k=>(k[2]+k[3]+k[4])/3*k[5]))/vol;
         x.v30=sum(past.filter(k=>k[0]>=t.start-1800).map(k=>k[5]));
+        if(cl.length>=20){const a=cl.slice(-20),m=sum(a)/20,sd=Math.sqrt(sum(a.map(v=>(v-m)**2))/20);x.sma=last>m;if(sd)x.bb=100*(last-m+2*sd)/(4*sd)}
+        if(cl.length>=35){const md=cl.map((_,j)=>{const h=cl.slice(0,j+1);return ema(h,12)-ema(h,26)});x.macd=md[md.length-1]>ema(md,9)}
+        if(past.length>14)x.atr=100*sum(past.slice(-14).map((k,j)=>{const pc=past[past.length-15+j][4];return Math.max(k[2]-k[3],Math.abs(k[2]-pc),Math.abs(k[3]-pc))}))/14/last;
       }
       const exit=c.filter(k=>k[0]<=t.end).pop(),after=c.filter(k=>k[0]>t.end);
+      x.svg=chart(c.filter(k=>k[0]>=t.start-3600&&k[0]<=t.end+3600),t);x.liq=p.liquidity?.usd;x.tx=p.txns?.h24;
       if(exit&&after.length)x.after=100*(Math.max(...after.map(k=>k[2]))/exit[4]-1);
     }
     const yn=v=>v===undefined?'—':v?'да':'нет',k=v=>v?'$'+Math.round(v/1000)+'k':'—';
-    const line=x=>`${x.name}, ${new Date(x.t.start*1000).toLocaleString('ru')}: PnL ${f(x.t.pnl,4)} SOL${money(x.t.pnl)}, цена входа ${x.in?'$'+x.in.toPrecision(3):'—'}, выхода ${x.out?'$'+x.out.toPrecision(3):'—'}, капа ${k(x.mc)}, возраст ${f(x.age,0)} мин, RSI ${f(x.rsi,0)}, EMA9>21 ${yn(x.up)}, выше VWAP ${yn(x.vw)}, объём 30м ${k(x.v30)}, макс. за 6ч после выхода ${f(x.after,0)}%`;
+    const line=x=>`${x.name}, ${new Date(x.t.start*1000).toLocaleString('ru')}: PnL ${f(x.t.pnl,4)} SOL${money(x.t.pnl)}, цена входа ${x.in?'$'+x.in.toPrecision(3):'—'}, выхода ${x.out?'$'+x.out.toPrecision(3):'—'}, капа ${k(x.mc)}, возраст ${f(x.age,0)} мин, RSI ${f(x.rsi,0)}, EMA9>21 ${yn(x.up)}, выше VWAP ${yn(x.vw)}, объём 30м ${k(x.v30)}, макс. за 6ч после выхода ${f(x.after,0)}%, выше SMA20 ${yn(x.sma)}, MACD вверх ${yn(x.macd)}, Bollinger ${f(x.bb,0)}%, ATR ${f(x.atr,1)}%, сейчас: ликвидность ${k(x.liq)}, покупок/продаж за 24ч ${x.tx?x.tx.buys+'/'+x.tx.sells:'—'}`;
     const group=(title,key)=>{const g={};for(const x of rows){const n=key(x);(g[n]=g[n]||[]).push(x.t.pnl)}
       return title+': '+Object.entries(g).map(([n,a])=>`${n}: ${a.length} сд., плюсовых ${a.filter(v=>v>0).length}, PnL ${f(sum(a))}`).join('; ')};
     const groups=[
@@ -260,12 +269,66 @@ $('ctx').onclick=async()=>{
       group('По возрасту',x=>Number.isNaN(x.age)?'нет данных':x.age<15?'до 15 мин':x.age<60?'15–60 мин':x.age<1440?'1–24 ч':'старше суток'),
       group('По RSI',x=>!Number.isFinite(x.rsi)?'нет данных':x.rsi>70?'выше 70':x.rsi<30?'ниже 30':'30–70')];
     const all=[...groups,...rows.map(line)];
-    $('cx').innerHTML=all.map(s=>`<p>${esc(s)}</p>`).join('')+'<button id="cc">Скопировать разбор</button>';
+    $('cx').innerHTML=all.map((s,i)=>`<p>${esc(s)}</p>`+(rows[i-groups.length]?.svg||'')).join('')+'<button id="cc">Скопировать разбор</button>';
     const text=report+'\n\nКонтекст входов\n'+all.join('\n');
     $('cc').onclick=()=>navigator.clipboard.writeText(text).then(()=>$('cc').textContent='Скопировано');
     $('cst').textContent='Готово.';
   }catch(e){$('cst').textContent='Ошибка: '+e.message}
   $('ctx').disabled=$('go').disabled=false;
+};
+</script>
+<h2>Все сделки по шагам</h2>
+<button id="ls">Показать</button><div id="lst"></div>
+<h2>Проверка токена</h2>
+<input id="mint" placeholder="Адрес токена (mint)">
+<button id="chk">Проверить холдеров, дева и бандл</button>
+<div id="tk"></div>
+<script>
+function chart(c,t){
+  if(c.length<2)return'';
+  const x0=c[0][0],x1=c[c.length-1][0],lo=Math.min(...c.map(k=>k[4])),hi=Math.max(...c.map(k=>k[4]));
+  const X=v=>(300*(v-x0)/(x1-x0)).toFixed(1),Y=v=>(85-80*(v-lo)/(hi-lo||1)).toFixed(1);
+  const marks=(t.steps||[]).map(([ts,q])=>`<line x1="${X(ts)}" x2="${X(ts)}" y1="0" y2="90" stroke="var(--${q>0?'up':'down'})"/>`).join('');
+  return`<svg viewBox="0 0 300 90" width="100%">${marks}<polyline fill="none" stroke="currentColor" points="${c.map(k=>X(k[0])+','+Y(k[4])).join(' ')}"/></svg>`;
+}
+$('ls').onclick=()=>{
+  if(!window.R){$('lst').textContent='Сначала посчитай кошелёк.';return}
+  $('lst').innerHTML=[...R.closed].reverse().map(t=>{
+    const buys=t.steps.filter(s=>s[1]>0).length;
+    return`<details><summary>${esc(t.mint.slice(0,6))}: ${f(t.pnl,4)} SOL, покупок ${buys}, продаж ${t.steps.length-buys}</summary><p style="overflow-wrap:anywhere">${t.mint}</p>${t.steps.map(([ts,q,sol])=>`<p>${new Date(ts*1000).toLocaleString('ru')}: ${q>0?'купил':'продал'} на ${f(Math.abs(sol),5)} SOL</p>`).join('')}</details>`}).join('');
+};
+async function rpc(method,params){
+  const r=await fetch('https://mainnet.helius-rpc.com/?api-key='+encodeURIComponent($('k').value.trim()),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method,params})});
+  const d=await r.json();if(d.error)throw new Error(d.error.message);await sleep(150);return d.result;
+}
+$('chk').onclick=async()=>{
+  const m=$('mint').value.trim(),out=[];$('chk').disabled=true;
+  const show=()=>$('tk').innerHTML=out.map(x=>`<p>${esc(x)}</p>`).join('');
+  try{
+    $('tk').textContent='Проверяю…';
+    const supply=(await rpc('getTokenSupply',[m])).value.uiAmount,pct=v=>f(100*v/supply,1)+'%';
+    const top=(await rpc('getTokenLargestAccounts',[m])).value.map(a=>a.uiAmount);
+    out.push(`Топ-10 без крупнейшего (обычно это пул): ${pct(sum(top.slice(1,11)))}. Китов с долей больше 2%: ${top.slice(1).filter(v=>v>supply*0.02).length}`);show();
+    let before,oldest=[],done=false;
+    for(let i=0;i<10&&!done;i++){
+      const a=await rpc('getSignaturesForAddress',[m,{limit:1000,before}]);
+      oldest=[...oldest,...a].slice(-1100);if(a.length<1000)done=true;else before=a[a.length-1].signature;
+    }
+    if(!done)out.push('Дев и бандл: у токена больше 10 000 транзакций, до запуска не дошёл. Смотри в GMGN.');
+    else{
+      oldest.reverse();const first=oldest[0].slot,early=oldest.filter(x=>!x.err&&x.slot<=first+2).slice(0,30),buyers=new Set();let dev;
+      for(const[i,e]of early.entries()){
+        const t=await rpc('getTransaction',[e.signature,{encoding:'jsonParsed',maxSupportedTransactionVersion:0}]);
+        if(!t)continue;const who=t.transaction.message.accountKeys[0].pubkey;
+        if(i===0)dev=who;else if(who!==dev&&t.meta.postTokenBalances.some(b=>b.mint===m&&b.owner===who))buyers.add(who);
+      }
+      const bal=async o=>sum((await rpc('getTokenAccountsByOwner',[o,{mint:m},{encoding:'jsonParsed'}])).value.map(a=>a.account.data.parsed.info.tokenAmount.uiAmount));
+      out.push(`Дев (автор первой транзакции): ${dev}. Держит сейчас ${pct(await bal(dev))}`);
+      let held=0;for(const b of buyers)held+=await bal(b);
+      out.push(`Купили в первые 3 слота (похоже на бандл или снайперов): ${buyers.size} кош., держат сейчас ${pct(held)}`);
+    }
+  }catch(e){out.push('Ошибка: '+e.message)}
+  show();$('chk').disabled=false;
 };
 </script>
 </body>
