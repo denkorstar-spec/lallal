@@ -480,6 +480,7 @@ $('run').onclick=async()=>{
     for(const[i,c]of calls.entries()){
       $('mst').textContent=`Колл ${i+1} из ${calls.length}…`;
       const x={...c,name:c.mint.slice(0,6),why:'пул не найден'};rows.push(x);
+      try{
       let pairs=[];try{const r=await fetch('https://api.dexscreener.com/tokens/v1/solana/'+c.mint);if(r.ok)pairs=await r.json()}catch(e){}
       pairs=pairs.filter(p=>p.baseToken.address===c.mint).sort((a,b)=>a.pairCreatedAt-b.pairCreatedAt);
       const q=pairs.filter(p=>p.pairCreatedAt/1000<=c.ts).pop()||pairs[0];
@@ -492,10 +493,11 @@ $('run').onclick=async()=>{
       let top=a[0];for(const k of a)if(k[2]>top[2])top=k;
       x.max=ch(top[2]);x.tmax=(top[0]-start)/60;
       x.dd=ch(Math.min(...a.filter(k=>k[0]<=top[0]).map(k=>k[3])));
-      x.h1=ch(a.filter(k=>k[0]<=start+3600).pop()[4]);x.d1=ch(a[a.length-1][4]);
+      x.h1=ch((a.filter(k=>k[0]<=start+3600).pop()||a[0])[4]);x.d1=ch(a[a.length-1][4]);
       const hit=a.find(k=>k[3]<=inP*(1-sl/100)||k[2]>=inP*(1+tp/100));
       x.res=!hit?x.d1:hit[3]<=inP*(1-sl/100)?-sl:tp;
       x.c=a;x.start=start;x.inP=inP;
+      }catch(e){x.why='ошибка расчёта: '+e.message;delete x.max;delete x.c}
     }
     const ok=rows.filter(r=>r.max!==undefined);window.OK=ok;const n=ok.length,pc=v=>f(v,0)+'%',share=fn=>pc(100*ok.filter(fn).length/n);
     const sum1=n?[['Коллов проверено',n],['Дали +50% и больше',share(r=>r.max>=50)],['Дали 2x и больше',share(r=>r.max>=100)],['Медиана максимума',pc(med(ok.map(r=>r.max)))],['Медиана просадки до максимума',pc(med(ok.map(r=>r.dd)))],['Медиана минут до максимума',f(med(ok.map(r=>r.tmax)),0)],['В плюсе через час',share(r=>r.h1>0)],[`Средний итог: тейк ${tp}%, стоп ${sl}%`,pc(sum(ok.map(r=>r.res))/n)]]:[['Коллов проверено',0]];
