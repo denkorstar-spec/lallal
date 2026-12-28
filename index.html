@@ -232,17 +232,22 @@ $('ctx').onclick=async()=>{
       const r=await fetch('https://api.dexscreener.com/tokens/v1/solana/'+mints.slice(i,i+30).join(','));
       if(r.ok)pairs.push(...await r.json());
     }
+    for(const m of mints)if(!pairs.some(p=>p.baseToken.address===m)){
+      $('cst').textContent='Ищу пулы…';await sleep(300);
+      try{const r=await fetch('https://api.dexscreener.com/tokens/v1/solana/'+m);if(r.ok)pairs.push(...await r.json())}catch(e){}
+    }
     for(const[i,t]of list.entries()){
       $('cst').textContent=`Сделка ${i+1} из ${list.length}…`;
       const ps=pairs.filter(p=>p.baseToken.address===t.mint&&p.pairCreatedAt).sort((a,b)=>a.pairCreatedAt-b.pairCreatedAt);
       const born=ps.length?ps[0].pairCreatedAt/1000:0;
       const p=ps.filter(x=>x.pairCreatedAt/1000<=t.start).pop()||ps[0];
       const x={name:p?p.baseToken.symbol:t.mint.slice(0,6),t,age:born&&born<=t.start?(t.start-born)/60:NaN};
-      rows.push(x);
+      rows.push(x);x.why='пул не найден на DexScreener';
       if(!p)continue;
       const c=await candles(p.pairAddress,t.mint,t.end+21600);
+      x.why=c.length?'нет свечей на момент входа':'GeckoTerminal не отдал свечи (лимит запросов или нет данных)';
       const past=c.filter(k=>k[0]+300<=t.start),at=c.filter(k=>k[0]<=t.start).pop();
-      if(!at)continue;
+      if(!at)continue;x.why='рядом со сделкой меньше двух свечей';
       if(!(t.mint in sup)){
         try{const r=await fetch('https://mainnet.helius-rpc.com/?api-key='+encodeURIComponent($('k').value.trim()),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'getTokenSupply',params:[t.mint]})});
           sup[t.mint]=(await r.json()).result.value.uiAmount}catch(e){}
@@ -274,7 +279,7 @@ $('ctx').onclick=async()=>{
       group('По возрасту',x=>Number.isNaN(x.age)?'нет данных':x.age<15?'до 15 мин':x.age<60?'15–60 мин':x.age<1440?'1–24 ч':'старше суток'),
       group('По RSI',x=>!Number.isFinite(x.rsi)?'нет данных':x.rsi>70?'выше 70':x.rsi<30?'ниже 30':'30–70')];
     const all=[...groups,...rows.map(line)];
-    $('cx').innerHTML=all.map((s,i)=>`<p>${esc(s)}</p>`+(rows[i-groups.length]?.svg?`<div>${rows[i-groups.length].svg}</div><button data-sl="${i-groups.length}">Показать стоп-лосс</button><p></p><p><a href="https://gmgn.ai/sol/token/${rows[i-groups.length].t.mint}" target="_blank" rel="noopener">Открыть в GMGN</a></p>`:'')).join('')+'<button id="cc">Скопировать разбор</button><button id="cg">Скопировать графики (CSV)</button>';
+    $('cx').innerHTML=all.map((s,i)=>`<p>${esc(s)}</p>`+(rows[i-groups.length]?.svg?`<div>${rows[i-groups.length].svg}</div><button data-sl="${i-groups.length}">Показать стоп-лосс</button><p></p><p><a href="https://gmgn.ai/sol/token/${rows[i-groups.length].t.mint}" target="_blank" rel="noopener">Открыть в GMGN</a></p>`:rows[i-groups.length]?`<p>Графика нет: ${rows[i-groups.length].why}</p>`:'')).join('')+'<button id="cc">Скопировать разбор</button><button id="cg">Скопировать графики (CSV)</button>';
     $('cx').onclick=e=>{
       const b=e.target.closest('[data-sl]');if(!b)return;
       const x=rows[b.dataset.sl],t=x.t,pc=Math.abs(+$('slp').value)||30,level=x.in*(1-pc/100);
