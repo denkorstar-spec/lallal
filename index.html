@@ -257,7 +257,10 @@ $('ctx').onclick=async()=>{
         if(past.length>14)x.atr=100*sum(past.slice(-14).map((k,j)=>{const pc=past[past.length-15+j][4];return Math.max(k[2]-k[3],Math.abs(k[2]-pc),Math.abs(k[3]-pc))}))/14/last;
       }
       const exit=c.filter(k=>k[0]<=t.end).pop(),after=c.filter(k=>k[0]>t.end);
-      x.svg=chart(c.filter(k=>k[0]>=t.start-3600&&k[0]<=t.end+3600),t);x.liq=p.liquidity?.usd;x.tx=p.txns?.h24;
+      const win=c.filter(k=>k[0]>=t.start-3600&&k[0]<=t.end+3600);x.svg=chart(win,t);
+      x.csv=`# token=${x.name} mint=${t.mint} pnl_sol=${t.pnl.toFixed(6)} entry_utc=${new Date(t.start*1000).toISOString()}\nmin_from_entry,open_usd,high_usd,low_usd,close_usd,volume_usd,event\n`+win.map(k=>{
+        const ev=(t.steps||[]).filter(([ts])=>ts>=k[0]&&ts<k[0]+300).map(([ts,q,sol])=>(q>0?'buy:':'sell:')+Math.abs(sol).toFixed(6)+'SOL').join(';');
+        return[Math.round((k[0]-t.start)/60),...k.slice(1,5).map(v=>+v.toPrecision(5)),Math.round(k[5]),ev].join(',')}).join('\n');x.liq=p.liquidity?.usd;x.tx=p.txns?.h24;
       if(exit&&after.length)x.after=100*(Math.max(...after.map(k=>k[2]))/exit[4]-1);
     }
     const yn=v=>v===undefined?'—':v?'да':'нет',k=v=>v?'$'+Math.round(v/1000)+'k':'—';
@@ -269,7 +272,8 @@ $('ctx').onclick=async()=>{
       group('По возрасту',x=>Number.isNaN(x.age)?'нет данных':x.age<15?'до 15 мин':x.age<60?'15–60 мин':x.age<1440?'1–24 ч':'старше суток'),
       group('По RSI',x=>!Number.isFinite(x.rsi)?'нет данных':x.rsi>70?'выше 70':x.rsi<30?'ниже 30':'30–70')];
     const all=[...groups,...rows.map(line)];
-    $('cx').innerHTML=all.map((s,i)=>`<p>${esc(s)}</p>`+(rows[i-groups.length]?.svg||'')).join('')+'<button id="cc">Скопировать разбор</button>';
+    $('cx').innerHTML=all.map((s,i)=>`<p>${esc(s)}</p>`+(rows[i-groups.length]?.svg||'')).join('')+'<button id="cc">Скопировать разбор</button><button id="cg">Скопировать графики (CSV)</button>';
+    $('cg').onclick=()=>navigator.clipboard.writeText('5-минутные свечи вокруг моих сделок на Solana, event = мои покупки и продажи.\n\n'+rows.filter(r=>r.csv).map(r=>r.csv).join('\n\n')).then(()=>$('cg').textContent='Скопировано',()=>$('cst').textContent='Браузер не дал скопировать.');
     const text=report+'\n\nКонтекст входов\n'+all.join('\n');
     $('cc').onclick=()=>navigator.clipboard.writeText(text).then(()=>$('cc').textContent='Скопировано');
     $('cst').textContent='Готово.';
