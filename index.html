@@ -55,7 +55,7 @@ async function load(w,key,pages){
 }
 
 function analyze(txs,w){
-  const pos={},closed=[];let skipped=0,fees=0;
+  const pos={},closed=[];let skipped=0,fees=0,dep=0;
   txs.sort((a,b)=>a.timestamp-b.timestamp);
   for(const tx of txs){
     if(tx.feePayer===w)fees+=tx.fee/1e9;
@@ -63,8 +63,9 @@ function analyze(txs,w){
     let sol=0;const tok={};
     for(const a of tx.accountData||[]){
       if(a.account===w)sol+=a.nativeBalanceChange/1e9;
-      // аренда токен-аккаунта возвращается при закрытии: это не цена сделки
-      if(a.account!==w&&(a.tokenBalanceChanges||[]).some(c=>c.userAccount===w&&c.mint!==WSOL))sol+=a.nativeBalanceChange/1e9;
+      // депозиты за аккаунты (аренда) можно вернуть: это не цена сделки. Ставка 2575 лампортов за байт
+      const n=a.nativeBalanceChange,tc=a.tokenBalanceChanges||[];
+      if(a.account!==w&&tx.feePayer===w&&(tc.some(c=>c.userAccount===w&&c.mint!==WSOL)||(!tc.length&&Math.abs(n)<3e6&&n%2575===0))){sol+=n/1e9;dep+=n/1e9}
       for(const c of a.tokenBalanceChanges||[]){
         if(c.userAccount!==w)continue;
         const q=Number(c.rawTokenAmount.tokenAmount)/10**c.rawTokenAmount.decimals;
@@ -85,10 +86,10 @@ function analyze(txs,w){
       if(p.qty<=p.max*0.001){if(p.spent>1e-9)closed.push({...p,end:tx.timestamp});delete pos[mint]}
     }else skipped++;
   }
-  return{closed,open:Object.values(pos),skipped,fees};
+  return{closed,open:Object.values(pos),skipped,fees,dep};
 }
 
-function stats({closed,open,skipped,fees}){
+function stats({closed,open,skipped,fees,dep}){
   const wins=closed.filter(t=>t.pnl>0),loss=closed.filter(t=>t.pnl<=0);
   const gp=sum(wins.map(t=>t.pnl)),gl=-sum(loss.map(t=>t.pnl)),net=gp-gl,n=closed.length;
   let eq=0,peak=0,dd=0;
@@ -107,7 +108,7 @@ function stats({closed,open,skipped,fees}){
     return Object.entries(g).map(([k,a])=>[`${k} (${a.length} сд.)`,sum(a),1])};
   const hours=d=>{const h=Math.floor(d.getHours()/4)*4;return`${h}:00–${h+4}:00`};
   return[
-    ['Итоги, SOL',[['Реализованный PnL',net,1],['ROI по закрытым, %',100*net/sum(closed.map(t=>t.spent)),1],['Закрытых сделок',n],['Открытых позиций',open.length],['Winrate, %',f(100*wins.length/n,1)],['Средняя прибыль',gp/wins.length],['Средний убыток',-gl/loss.length],['Profit factor',f(gp/gl,2)],['Expectancy на сделку',net/n,1],['Макс. просадка',dd],['Среднее удержание, мин',f(sum(closed.map(t=>t.end-t.start))/n/60,1)],['Комиссии сети (уже в PnL)',fees]]],
+    ['Итоги, SOL',[['Реализованный PnL',net,1],['ROI по закрытым, %',100*net/sum(closed.map(t=>t.spent)),1],['Закрытых сделок',n],['Открытых позиций',open.length],['Winrate, %',f(100*wins.length/n,1)],['Средняя прибыль',gp/wins.length],['Средний убыток',-gl/loss.length],['Profit factor',f(gp/gl,2)],['Expectancy на сделку',net/n,1],['Макс. просадка',dd],['Среднее удержание, мин',f(sum(closed.map(t=>t.end-t.start))/n/60,1)],['Комиссии сети (уже в PnL)',fees],['Депозиты за аккаунты (не в PnL)',dep]]],
     ['Поведение',[['Повторные входы в токен',re],['Дни с переторговкой (вдвое выше медианы)',Object.values(days).filter(x=>x>2*dm).length],['Похоже на revenge: крупный вход до 15 мин после минуса',revenge],['Медианный размер позиции, SOL',size],['Пропущено переводов и нестандартных свапов',skipped]]],
     ['По времени входа',group(hours)],
     ['По дням недели',group(d=>['вс','пн','вт','ср','чт','пт','сб'][d.getDay()])]
