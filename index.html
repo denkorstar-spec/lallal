@@ -37,7 +37,7 @@ td+td{white-space:nowrap}
 .sw input:checked::before{transform:translateX(28px)}
 textarea{width:100%;min-height:140px;font:16px system-ui;border-radius:16px;padding:14px;border:1px solid var(--line);background:var(--soft);color:var(--ink);margin-bottom:8px}
 .badge{display:inline-block;padding:7px 14px;border-radius:14px;font-weight:700;margin-bottom:10px;color:var(--on)}.badge.up{background:var(--up)}.badge.down{background:var(--down)}
-.chips{display:flex;align-items:center;gap:6px;margin-top:8px}.chips span{width:52px;font-size:13px;color:var(--mute)}
+.chips{display:grid;grid-template-columns:64px repeat(3,1fr);align-items:center;gap:8px;margin-top:8px}.chips span{font-size:13px;color:var(--mute)}
 .chips button{margin:0;padding:9px 0;background:var(--soft);color:var(--ink);font-size:14px;border-radius:12px}.chips button.on{background:var(--act);color:var(--on)}
 .box svg text{font-size:11px;fill:var(--mute)}
 </style>
@@ -423,11 +423,13 @@ function callCard(r,tp,sl){
   const res=hit?(lost?-r.sl:r.tp):pc(r.c[r.c.length-1][4]),mins=hit?Math.round((hit[0]-r.start)/60):0;
   const why=hit?`${lost?'стоп':'тейк'} через ${mins} мин`:'ни стоп, ни тейк, через сутки';
   const end=r.start+r.h*3600,c=r.c.filter(k=>k[0]<=end);
-  const v=c.map(k=>pc(k[4])),lo=Math.min(-r.sl,...v),hi=Math.max(r.tp,...v);
+  const lo=Math.min(-r.sl,...c.map(k=>pc(k[3]))),hi=Math.max(r.tp,...c.map(k=>pc(k[2])));
+  const w=Math.max(.8,280*300/(r.h*3600)*.7);
   const X=t=>(36+280*(t-r.start)/(r.h*3600)).toFixed(1),Y=p=>(8+150*(hi-p)/(hi-lo)).toFixed(1);
+  const bars=c.map(k=>{const x=X(k[0]+150),col=k[4]>=k[1]?'var(--up)':'var(--down)';return`<line x1="${x}" x2="${x}" y1="${Y(pc(k[2]))}" y2="${Y(pc(k[3]))}" stroke="${col}"/><rect x="${(x-w/2).toFixed(1)}" width="${w.toFixed(1)}" y="${Y(pc(Math.max(k[1],k[4])))}" height="${Math.max(1,Math.abs(Y(pc(k[1]))-Y(pc(k[4])))).toFixed(1)}" fill="${col}"/>`}).join('');
   const level=(p,col,dash)=>`<line x1="36" x2="316" y1="${Y(p)}" y2="${Y(p)}" stroke="var(--${col})" stroke-dasharray="${dash}"/><text x="0" y="${+Y(p)+4}">${sign(p)}</text>`;
-  const dot=hit&&hit[0]<=end?`<circle cx="${X(hit[0])}" cy="${Y(res)}" r="5" fill="var(--${lost?'down':'up'})"/>`:'';
-  const svg=`<svg viewBox="0 0 320 178" width="100%">${level(r.tp,'up','5 4')}${level(0,'mute','1 3')}${level(-r.sl,'down','5 4')}<polyline fill="none" stroke="currentColor" stroke-width="1.5" points="${c.map(k=>X(k[0])+','+Y(pc(k[4]))).join(' ')}"/>${dot}<text x="36" y="175">вход</text><text x="160" y="175">${r.h/2} ч</text><text x="296" y="175">${r.h} ч</text></svg>`;
+  const dot=hit&&hit[0]<=end?`<circle cx="${X(hit[0]+150)}" cy="${Y(res)}" r="5" fill="var(--${lost?'down':'up'})"/>`:'';
+  const svg=`<svg viewBox="0 0 320 178" width="100%">${level(r.tp,'up','5 4')}${level(0,'mute','1 3')}${level(-r.sl,'down','5 4')}${bars}<circle cx="36" cy="${Y(0)}" r="4" fill="currentColor"/>${dot}<text x="36" y="175">вход</text><text x="160" y="175">${r.h/2} ч</text><text x="296" y="175">${r.h} ч</text></svg>`;
   const chips=(name,key,list,pre,suf)=>`<div class="chips"><span>${name}</span>${list.map(n=>`<button data-k="${key}" data-v="${n}" class="${r[key]==n?'on':''}">${pre}${n}${suf}</button>`).join('')}</div>`;
   return head+`<div class="badge ${res>0?'up':'down'}">${res>0?'В плюс':'В минус'} ${sign(res)} · ${why}</div><div class="box">${svg}${chips('Стоп','sl',[20,30,50],'-','%')}${chips('Тейк','tp',[30,50,100],'+','%')}${chips('Период','h',[1,4,24],'',' ч')}</div><p>Максимум за сутки ${sign(r.max)} через ${f(r.tmax,0)} мин</p>`;
 }
