@@ -5,27 +5,34 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Разбор кошелька Solana</title>
 <style>
-:root{color-scheme:light dark;--bg:#eef1f6;--card:#fff;--ink:#141a2e;--mute:#626b85;--line:#d5dae6;--up:#087a55;--down:#c22f45;--act:#3d45c9}
-@media(prefers-color-scheme:dark){:root{--bg:#10142a;--card:#1a1f3a;--ink:#e8ebf7;--mute:#98a0c0;--line:#2d3459;--up:#45d6a0;--down:#ff7589;--act:#8b93ff}}
+:root{color-scheme:light dark;--bg:#eef0f7;--card:#ffffffd9;--soft:#e6e9f4;--ink:#151a2d;--mute:#6a718c;--line:#dde1ee;--up:#0a8a5f;--down:#cf3048;--act:#4049cc;--on:#fff}
+@media(prefers-color-scheme:dark){:root{--bg:#0f1326;--card:#1a1f38;--soft:#252b4a;--ink:#e9ecf8;--mute:#9aa2c2;--line:#2c335699;--up:#45d6a0;--down:#ff7589;--act:#8b93ff;--on:#10142a}}
 *{box-sizing:border-box}
-body{margin:0;padding:16px;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,sans-serif;max-width:680px;margin-inline:auto}
-h1{font-size:22px}h2{font-size:16px;margin:24px 0 8px}
-input,button{width:100%;padding:12px;margin-bottom:8px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink);font:inherit}
-button{background:var(--act);border:0;color:var(--card);font-weight:600}
-table{width:100%;border-collapse:collapse;background:var(--card);border-radius:8px}
-td{padding:8px 10px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
-td+td{text-align:right;font-variant-numeric:tabular-nums}
-.tc{margin:24px 0}.hd{display:flex;gap:14px;align-items:center;color:var(--ink);text-decoration:none;font-size:20px;font-weight:700;margin-bottom:12px}
-.ic{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:12px 16px;font-size:26px}
-.box{background:var(--card);border:1px solid var(--line);border-radius:24px;padding:14px;margin-bottom:10px;box-shadow:0 6px 18px #2030601a}
-.chart{min-height:180px;display:flex;align-items:center;justify-content:center;text-align:center}
-.tc button{background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:24px;padding:16px;text-align:left}
-.row{display:flex;justify-content:space-between;gap:10px;padding:8px 0}.row b{white-space:nowrap}.sep{border-top:1px solid var(--line)}
-.up{color:var(--up)}.down{color:var(--down)}p{color:var(--mute)}
+body{margin:0 auto;padding:16px;max-width:560px;background:var(--bg);color:var(--ink);font:15px/1.4 -apple-system,system-ui,sans-serif}
+h1{font-size:26px;letter-spacing:-.5px;margin:8px 0 16px}h2{font-size:18px;margin:28px 4px 10px}
+p{color:var(--mute);margin:8px 4px}small{font-size:13px;color:var(--mute);font-weight:400}small.up{color:var(--up)}small.down{color:var(--down)}
+.up{color:var(--up)}.down{color:var(--down)}a{color:var(--act)}
+input,button{width:100%;font:inherit;border-radius:16px;padding:14px 16px;margin:0 0 8px;border:1px solid var(--line);color:var(--ink)}
+input{background:var(--soft);font-size:16px}
+button{background:var(--act);border-color:transparent;color:var(--on);font-weight:600}button:disabled{opacity:.5}
+.box,table,details,#tk p,#cx>p{background:var(--card);border:1px solid var(--line);border-radius:22px;box-shadow:0 6px 20px #20306012}
+.box{padding:14px 16px;margin-bottom:10px}#tk p,#cx>p{padding:14px 16px;margin:0 0 10px;overflow-wrap:anywhere}
+table{width:100%;border-collapse:separate;border-spacing:0;padding:4px 16px}
+td{padding:11px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}tr:last-child td{border:0}
+td+td{text-align:right;padding-left:12px;font-weight:600;font-variant-numeric:tabular-nums}
+details{padding:12px 16px;margin-bottom:10px;overflow-wrap:anywhere}summary{font-weight:600}
+.tc{margin:28px 0}.hd{display:flex;gap:12px;align-items:center;color:var(--ink);text-decoration:none;font-size:20px;font-weight:700;margin-bottom:10px}
+.ic{width:56px;height:56px;display:grid;place-items:center;background:var(--card);border:1px solid var(--line);border-radius:18px;font-size:24px}
+.chart{min-height:150px;display:grid;place-items:center;text-align:center}
+.tc button,#cc,#cg,#ls,#cp{background:var(--card);border:1px solid var(--line);color:var(--ink)}
+.row{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:9px 0}
+.row>b{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.sep{border-top:1px solid var(--line);margin:4px 0}
 </style>
 </head>
 <body>
 <h1>Разбор кошелька Solana</h1>
+<div class="box">
 <input id="w" placeholder="Публичный адрес кошелька" autocomplete="off">
 <input id="k" type="password" placeholder="API-ключ Helius">
 <input id="n" type="number" value="30" min="1" aria-label="Сколько страниц по 100 транзакций">
@@ -33,6 +40,7 @@ td+td{text-align:right;font-variant-numeric:tabular-nums}
 <p>Сравнить до и после даты (необязательно):</p>
 <input id="since" type="date">
 <button id="go">Посчитать</button>
+</div>
 <p id="st" role="status"></p>
 <div id="out"></div>
 <script>
@@ -170,7 +178,7 @@ async function openRows(open){
   }
   return['Открытые позиции (нереализованный PnL), SOL',[['Всего',total,1],['Без цены',no],...rows.slice(0,10)]];
 }
-const money=v=>Number.isFinite(usd)&&Number.isFinite(v)?` ($${f(v*usd,2)})`:'';
+const money=v=>Number.isFinite(usd)&&Number.isFinite(v)?` ($${f(v*usd,v&&Math.abs(v*usd)<0.01?4:2)})`:'';
 async function rate(){
   try{const d=await(await fetch('https://api.dexscreener.com/tokens/v1/solana/'+WSOL)).json();
     const p=d.filter(x=>x.baseToken.address===WSOL&&STABLE.includes(x.quoteToken.address)).sort((a,b)=>(b.liquidity?.usd||0)-(a.liquidity?.usd||0))[0];
@@ -286,12 +294,13 @@ $('ctx').onclick=async()=>{
       group('По RSI',x=>!Number.isFinite(x.rsi)?'нет данных':x.rsi>70?'выше 70':x.rsi<30?'ниже 30':'30–70')];
     const all=[...groups,...rows.map(line)];
     const sol=(v,d=5)=>Number.isFinite(v)?f(v,d)+' SOL'+money(v):'—';
-    const fee=(icon,name,v)=>`<div class="row"><span>${icon} ${name}</span><b>${sol(v,6)}</b></div>`;
+    const two=(v,d)=>Number.isFinite(v)?`${f(v,d)} SOL<br><small>${money(v).replace(/[ ()]/g,'')}</small>`:'—';
+    const fee=(icon,name,v)=>`<div class="row"><span>${icon} ${name}</span><b>${two(v,6)}</b></div>`;
     const card=(x,i)=>{const t=x.t,ex=v=>t.ex?v:NaN;return`<div class="tc">
       <a class="hd" href="https://gmgn.ai/sol/token/${t.mint}" target="_blank" rel="noopener"><span class="ic">📊</span><span>${esc(x.name)} ↗<br><small class="${t.pnl>0?'up':'down'}">${sol(t.pnl)}</small></span></a>
       <div class="box chart">${x.svg||`<p>📈<br>Графика нет: ${esc(x.why||'')}</p>`}</div>
       ${x.svg?`<button data-sl="${i}">➕ Добавить стоп-лосс</button><p></p>`:''}
-      <div class="box">${(t.steps||[]).map(([ts,q,v])=>`<div>📅 ${new Date(ts*1000).toLocaleString('ru')}: ${q>0?'купил':'продал'} на ${sol(Math.abs(v))}</div>`).join('')}
+      <div class="box">${(t.steps||[]).map(([ts,q,v])=>`<div class="row"><span><b class="${q>0?'up':'down'}">${q>0?'Купил':'Продал'}</b><br><small>${new Date(ts*1000).toLocaleString('ru',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}</small></span><b>${two(Math.abs(v),5)}</b></div>`).join('')}
         <div class="sep"></div>${fee('🪙','Комиссия GMGN (1%)',ex(t.gm))}${fee('💡','Tips (Jito и другие)',ex(t.tip))}${fee('👛','Площадка и прочее',ex(Math.max(0,t.extra-t.gm-t.tip)))}
         <div class="sep"></div>${fee('✅','Всего сверх сети',ex(t.extra))}${fee('⛽','Комиссия сети',t.fee)}</div>
       <details><summary>Метрики входа</summary><p>${esc(line(x))}</p></details></div>`};
