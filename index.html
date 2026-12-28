@@ -400,10 +400,10 @@ $('chk').onclick=async()=>{
 <p id="mst" role="status"></p>
 <h2>Симулятор баланса</h2>
 <div class="box">
-<p>Стартовый баланс, SOL</p><input id="bal" type="number" step="any" value="0.1">
-<p>Сумма на один колл, SOL</p><input id="size" type="number" step="any" value="0.002">
+<p>Стартовый баланс, $</p><input id="bal" type="number" step="any" value="10">
+<p>Сумма на один колл, $</p><input id="size" type="number" step="any" value="0.1">
 <p>Комиссия и проскальзывание на одну сторону, %</p><input id="fp" type="number" step="any" value="3">
-<p>Сеть и tip за транзакцию, SOL</p><input id="net" type="number" step="any" value="0.000025">
+<p>Сеть и tip за транзакцию, $</p><input id="net" type="number" step="any" value="0.0015">
 <button id="sim">Прогнать баланс</button>
 <div id="simo"></div>
 </div>
@@ -414,7 +414,6 @@ $('sim').onclick=async()=>{
   if(!window.OK||!OK.length){$('simo').textContent='Сначала нажми «Проверить коллы».';return}
   const start=+$('bal').value,size=+$('size').value,fp=(+$('fp').value||0)/100,net=+$('net').value||0;
   if(!(start>0&&size>0)){$('simo').textContent='Введи баланс и сумму на колл.';return}
-  await rate();
   let b=start,peak=start,dd=0,n=0,wins=0,costs=0;const curve=[b];
   for(const r of OK){
     if(b<size+2*net)break;
@@ -423,7 +422,7 @@ $('sim').onclick=async()=>{
     peak=Math.max(peak,b);dd=Math.max(dd,peak-b);curve.push(b);
   }
   const lo=Math.min(...curve),hi=Math.max(...curve),pts=curve.map((v,i)=>(300*i/Math.max(1,curve.length-1)).toFixed(1)+','+(75-70*(v-lo)/(hi-lo||1)).toFixed(1)).join(' ');
-  const row=(a,v)=>`<div class="row"><span>${a}</span><b>${v}</b></div>`,sol=v=>`${f(v,4)} SOL<br><small>${money(v).replace(/[ ()]/g,'')}</small>`;
+  const row=(a,v)=>`<div class="row"><span>${a}</span><b>${v}</b></div>`,sol=v=>`${v<0?'-':''}$${f(Math.abs(v),2)}`;
   $('simo').innerHTML=row('Итоговый баланс',sol(b))+row('Прибыль или убыток',`<span class="${b>start?'up':'down'}">${sol(b-start)}<br>${f(100*(b/start-1),1)}%</span>`)+row('Из них комиссии',sol(costs))+row('Макс. просадка',sol(dd))+row('Сделок, в плюс',`${n}, ${wins}`)+`<svg viewBox="0 0 300 80" width="100%"><polyline fill="none" stroke="currentColor" points="${pts}"/></svg>`+(n<OK.length?`<p>Баланса хватило только на ${n} из ${OK.length} коллов.</p>`:'');
 };
 $('mode').onchange=()=>{const c=$('mode').checked;$('wm').hidden=c;$('cm').hidden=!c};
