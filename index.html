@@ -31,10 +31,17 @@ details{padding:12px 16px;margin-bottom:10px;overflow-wrap:anywhere}summary{font
 input[type=date]{-webkit-appearance:none;appearance:none;display:block;min-width:0;max-width:100%;min-height:52px}
 input[type=date]::-webkit-date-and-time-value{text-align:left}
 td+td{white-space:nowrap}
+.sw{display:flex;justify-content:center;align-items:center;gap:12px;margin-bottom:16px;font-weight:700}
+.sw input{-webkit-appearance:none;appearance:none;width:64px;height:36px;border-radius:18px;margin:0;padding:3px;background:var(--act);border:0}
+.sw input::before{content:"";display:block;width:30px;height:30px;border-radius:50%;background:#fff;transition:transform .2s}
+.sw input:checked::before{transform:translateX(28px)}
+textarea{width:100%;min-height:140px;font:16px system-ui;border-radius:16px;padding:14px;border:1px solid var(--line);background:var(--soft);color:var(--ink);margin-bottom:8px}
 </style>
 </head>
 <body>
-<h1>Разбор кошелька Solana</h1>
+<h1>Разбор Solana</h1>
+<label class="sw">Кошелёк<input type="checkbox" id="mode" aria-label="Режим коллов">Коллы</label>
+<div id="wm">
 <div class="box">
 <input id="w" placeholder="Публичный адрес кошелька" autocomplete="off">
 <input id="k" type="password" placeholder="API-ключ Helius">
@@ -376,6 +383,81 @@ $('chk').onclick=async()=>{
     }
   }catch(e){out.push('Ошибка: '+e.message)}
   show();$('chk').disabled=false;
+};
+</script>
+</div>
+<div id="cm" hidden>
+<div class="box">
+<input id="ch" placeholder="Название канала">
+<p>Файл экспорта канала (result.json из Telegram Desktop):</p>
+<input id="file" type="file" accept=".json,application/json">
+<p>Или вставь коллы текстом. Перед каждым адресом дата: 28.12.2026 14:05</p>
+<textarea id="txt"></textarea>
+<p>Вход через N минут после колла, тейк %, стоп %, сколько последних коллов:</p>
+<input id="dl" type="number" value="1" min="0"><input id="tp" type="number" value="50" min="1"><input id="sl2" type="number" value="30" min="1" max="99"><input id="cnt" type="number" value="20" min="1">
+<button id="run">Проверить коллы</button>
+</div>
+<p id="mst" role="status"></p>
+<div id="res"></div>
+</div>
+<script>
+$('mode').onchange=()=>{const c=$('mode').checked;$('wm').hidden=c;$('cm').hidden=!c};
+const CA=/(?<![A-Za-z0-9])[1-9A-HJ-NP-Za-km-z]{32,44}(?![A-Za-z0-9])/g;
+function parseText(s){
+  const out=[];let ts=0;
+  for(const m of s.matchAll(new RegExp('(\\d{1,2})\\.(\\d{1,2})\\.(\\d{4}),?\\s+(?:в\\s+)?(\\d{1,2}):(\\d{2})|'+CA.source,'g'))){
+    if(m[1])ts=new Date(+m[3],m[2]-1,+m[1],+m[4],+m[5]).getTime()/1000;else out.push({mint:m[0],ts});
+  }
+  return out;
+}
+function parseExport(j){
+  return(j.messages||[]).flatMap(m=>{
+    const parts=[].concat(m.text||[]).map(x=>typeof x==='string'?x:(x.text||'')+' '+(x.href||''));
+    return(parts.join('').match(CA)||[]).map(mint=>({mint,ts:+m.date_unixtime||Date.parse(m.date)/1000}));
+  });
+}
+$('run').onclick=async()=>{
+  $('run').disabled=true;$('res').innerHTML='';
+  try{
+    const file=$('file').files[0];
+    let calls=file?parseExport(JSON.parse(await file.text())):parseText($('txt').value);
+    const nodate=calls.filter(c=>!c.ts).length,seen=new Set();
+    calls=calls.filter(c=>c.ts).sort((a,b)=>a.ts-b.ts).filter(c=>!seen.has(c.mint)&&seen.add(c.mint)).slice(-(+$('cnt').value||20));
+    if(!calls.length){$('mst').textContent=nodate?'У адресов нет даты. Добавь перед каждым дату и время.':'Адресов токенов не нашёл.';return}
+    const tp=+$('tp').value||50,sl=+$('sl2').value||30,delay=(+$('dl').value||0)*60,rows=[];
+    for(const[i,c]of calls.entries()){
+      $('mst').textContent=`Колл ${i+1} из ${calls.length}…`;
+      const x={...c,name:c.mint.slice(0,6),why:'пул не найден'};rows.push(x);
+      let pairs=[];try{const r=await fetch('https://api.dexscreener.com/tokens/v1/solana/'+c.mint);if(r.ok)pairs=await r.json()}catch(e){}
+      pairs=pairs.filter(p=>p.baseToken.address===c.mint).sort((a,b)=>a.pairCreatedAt-b.pairCreatedAt);
+      const q=pairs.filter(p=>p.pairCreatedAt/1000<=c.ts).pop()||pairs[0];
+      if(!q)continue;
+      x.name=q.baseToken.symbol;x.why='нет свечей после колла';
+      const start=c.ts+delay,all=await candles(q.pairAddress,c.mint,Math.floor(Math.min(start+86400,Date.now()/1000)));
+      const a=all.filter(k=>k[0]>=start&&k[0]<=start+86400);
+      if(!a.length||a[0][0]-start>1800)continue;
+      const inP=a[0][1],ch=v=>100*(v/inP-1);
+      let top=a[0];for(const k of a)if(k[2]>top[2])top=k;
+      x.max=ch(top[2]);x.tmax=(top[0]-start)/60;
+      x.dd=ch(Math.min(...a.filter(k=>k[0]<=top[0]).map(k=>k[3])));
+      x.h1=ch(a.filter(k=>k[0]<=start+3600).pop()[4]);x.d1=ch(a[a.length-1][4]);
+      const hit=a.find(k=>k[3]<=inP*(1-sl/100)||k[2]>=inP*(1+tp/100));
+      x.res=!hit?x.d1:hit[3]<=inP*(1-sl/100)?-sl:tp;
+      x.svg=chart(all.filter(k=>k[0]>=start-3600&&k[0]<=start+86400),{steps:[[start,1]]});
+    }
+    const ok=rows.filter(r=>r.max!==undefined),n=ok.length,pc=v=>f(v,0)+'%',share=fn=>pc(100*ok.filter(fn).length/n);
+    const sum1=n?[['Коллов проверено',n],['Дали +50% и больше',share(r=>r.max>=50)],['Дали 2x и больше',share(r=>r.max>=100)],['Медиана максимума',pc(med(ok.map(r=>r.max)))],['Медиана просадки до максимума',pc(med(ok.map(r=>r.dd)))],['Медиана минут до максимума',f(med(ok.map(r=>r.tmax)),0)],['В плюсе через час',share(r=>r.h1>0)],[`Средний итог: тейк ${tp}%, стоп ${sl}%`,pc(sum(ok.map(r=>r.res))/n)]]:[['Коллов проверено',0]];
+    const name=$('ch').value.trim()||'Без названия';let saved={};
+    try{saved=JSON.parse(localStorage.ch||'{}');if(n){saved[name]={n,avg:sum(ok.map(r=>r.res))/n};localStorage.ch=JSON.stringify(saved)}}catch(e){}
+    const table=(h,list)=>`<h2>${h}</h2><table>${list.map(([a,b])=>`<tr><td>${esc(a)}</td><td>${b}</td></tr>`).join('')}</table>`;
+    const line=r=>r.max===undefined?`${r.name}: ${r.why}`:`макс. ${pc(r.max)} за ${f(r.tmax,0)} мин, просадка до него ${pc(r.dd)}, через час ${pc(r.h1)}, через сутки ${pc(r.d1)}, по тейку и стопу ${pc(r.res)}`;
+    $('res').innerHTML=table('Итоги канала',sum1)+table('Сравнение каналов (средний итог на колл)',Object.entries(saved).sort((a,b)=>b[1].avg-a[1].avg).map(([k,v])=>[`${k} (${v.n})`,pc(v.avg)]))
+      +[...rows].reverse().map(r=>`<div class="tc"><a class="hd" href="https://gmgn.ai/sol/token/${r.mint}" target="_blank" rel="noopener">${esc(r.name)} ↗</a><p>${new Date(r.ts*1000).toLocaleString('ru')}</p>${r.svg?`<div class="box">${r.svg}</div>`:''}<p>${esc(line(r))}</p></div>`).join('')+'<button id="cr">Скопировать разбор</button>';
+    const text=`Разбери коллы канала ${name}\n`+sum1.map(x=>x.join(': ')).join('\n')+'\n\n'+rows.map(r=>`${r.name} ${r.mint} ${new Date(r.ts*1000).toISOString()}: ${line(r)}`).join('\n');
+    $('cr').onclick=()=>navigator.clipboard.writeText(text).then(()=>$('cr').textContent='Скопировано');
+    $('mst').textContent='Готово.'+(nodate?` Без даты пропущено: ${nodate}.`:'');
+  }catch(e){$('mst').textContent='Ошибка: '+e.message}
+  finally{$('run').disabled=false}
 };
 </script>
 </body>
