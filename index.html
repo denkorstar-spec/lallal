@@ -398,9 +398,34 @@ $('chk').onclick=async()=>{
 <button id="run">Проверить коллы</button>
 </div>
 <p id="mst" role="status"></p>
+<h2>Симулятор баланса</h2>
+<div class="box">
+<p>Стартовый баланс, SOL</p><input id="bal" type="number" step="any" value="0.1">
+<p>Сумма на один колл, SOL</p><input id="size" type="number" step="any" value="0.002">
+<p>Комиссия и проскальзывание на одну сторону, %</p><input id="fp" type="number" step="any" value="3">
+<p>Сеть и tip за транзакцию, SOL</p><input id="net" type="number" step="any" value="0.000025">
+<button id="sim">Прогнать баланс</button>
+<div id="simo"></div>
+</div>
 <div id="res"></div>
 </div>
 <script>
+$('sim').onclick=async()=>{
+  if(!window.OK||!OK.length){$('simo').textContent='Сначала нажми «Проверить коллы».';return}
+  const start=+$('bal').value,size=+$('size').value,fp=(+$('fp').value||0)/100,net=+$('net').value||0;
+  if(!(start>0&&size>0)){$('simo').textContent='Введи баланс и сумму на колл.';return}
+  await rate();
+  let b=start,peak=start,dd=0,n=0,wins=0,costs=0;const curve=[b];
+  for(const r of OK){
+    if(b<size+2*net)break;
+    const gross=size*(1+r.res/100),out=size*(1-fp)*(1+r.res/100)*(1-fp),pnl=out-size-2*net;
+    b+=pnl;costs+=gross-out+2*net;n++;if(pnl>0)wins++;
+    peak=Math.max(peak,b);dd=Math.max(dd,peak-b);curve.push(b);
+  }
+  const lo=Math.min(...curve),hi=Math.max(...curve),pts=curve.map((v,i)=>(300*i/Math.max(1,curve.length-1)).toFixed(1)+','+(75-70*(v-lo)/(hi-lo||1)).toFixed(1)).join(' ');
+  const row=(a,v)=>`<div class="row"><span>${a}</span><b>${v}</b></div>`,sol=v=>`${f(v,4)} SOL<br><small>${money(v).replace(/[ ()]/g,'')}</small>`;
+  $('simo').innerHTML=row('Итоговый баланс',sol(b))+row('Прибыль или убыток',`<span class="${b>start?'up':'down'}">${sol(b-start)}<br>${f(100*(b/start-1),1)}%</span>`)+row('Из них комиссии',sol(costs))+row('Макс. просадка',sol(dd))+row('Сделок, в плюс',`${n}, ${wins}`)+`<svg viewBox="0 0 300 80" width="100%"><polyline fill="none" stroke="currentColor" points="${pts}"/></svg>`+(n<OK.length?`<p>Баланса хватило только на ${n} из ${OK.length} коллов.</p>`:'');
+};
 $('mode').onchange=()=>{const c=$('mode').checked;$('wm').hidden=c;$('cm').hidden=!c};
 const CA=/(?<![A-Za-z0-9])[1-9A-HJ-NP-Za-km-z]{32,44}(?![A-Za-z0-9])/g;
 function parseText(s){
@@ -417,7 +442,7 @@ function parseExport(j){
   });
 }
 $('run').onclick=async()=>{
-  $('run').disabled=true;$('res').innerHTML='';
+  $('run').disabled=true;$('res').innerHTML='';$('simo').innerHTML='';window.OK=null;
   try{
     const file=$('file').files[0];
     let calls=file?parseExport(JSON.parse(await file.text())):parseText($('txt').value);
@@ -445,7 +470,7 @@ $('run').onclick=async()=>{
       x.res=!hit?x.d1:hit[3]<=inP*(1-sl/100)?-sl:tp;
       x.svg=chart(all.filter(k=>k[0]>=start-3600&&k[0]<=start+86400),{steps:[[start,1]]});
     }
-    const ok=rows.filter(r=>r.max!==undefined),n=ok.length,pc=v=>f(v,0)+'%',share=fn=>pc(100*ok.filter(fn).length/n);
+    const ok=rows.filter(r=>r.max!==undefined);window.OK=ok;const n=ok.length,pc=v=>f(v,0)+'%',share=fn=>pc(100*ok.filter(fn).length/n);
     const sum1=n?[['Коллов проверено',n],['Дали +50% и больше',share(r=>r.max>=50)],['Дали 2x и больше',share(r=>r.max>=100)],['Медиана максимума',pc(med(ok.map(r=>r.max)))],['Медиана просадки до максимума',pc(med(ok.map(r=>r.dd)))],['Медиана минут до максимума',f(med(ok.map(r=>r.tmax)),0)],['В плюсе через час',share(r=>r.h1>0)],[`Средний итог: тейк ${tp}%, стоп ${sl}%`,pc(sum(ok.map(r=>r.res))/n)]]:[['Коллов проверено',0]];
     const name=$('ch').value.trim()||'Без названия';let saved={};
     try{saved=JSON.parse(localStorage.ch||'{}');if(n){saved[name]={n,avg:sum(ok.map(r=>r.res))/n};localStorage.ch=JSON.stringify(saved)}}catch(e){}
