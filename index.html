@@ -377,7 +377,7 @@ $('chk').onclick=async()=>{
     else{
       oldest.reverse();const first=oldest[0].slot,early=oldest.filter(x=>!x.err&&x.slot<=first+2).slice(0,30),buyers=new Set();let dev;
       for(const[i,e]of early.entries()){
-        const t=await rpc('getTransaction',[e.signature,{encoding:'jsonParsed',maxSupportedTransactionVersion:0}]);
+        const t=await rpc('getTransaction',[e.signature,{encoding:'jsonParsed',maxSupportedTransactionVersion:1}]);
         if(!t)continue;const who=t.transaction.message.accountKeys[0].pubkey;
         if(i===0)dev=who;else if(who!==dev&&t.meta.postTokenBalances.some(b=>b.mint===m&&b.owner===who))buyers.add(who);
       }
@@ -563,7 +563,7 @@ async function sigAt(target){
     if(a!==b&&ta!==tb)rate=Math.min(1,Math.max(.1,(ta-tb)/(a-b)));
     a=b;ta=tb;[b,tb]=await time(Math.round(b+(target-tb)/rate));
   }
-  for(let i=0;i<8;i++){try{const k=await rpc('getBlock',[b+i,{transactionDetails:'signatures',rewards:false,maxSupportedTransactionVersion:0}]);if(k?.signatures?.length)return k.signatures[0]}catch(e){await sleep(500)}}
+  for(let i=0;i<8;i++){try{const k=await rpc('getBlock',[b+i,{transactionDetails:'signatures',rewards:false,maxSupportedTransactionVersion:1}]);if(k?.signatures?.length)return k.signatures[0]}catch(e){await sleep(500)}}
   throw new Error('блок не отдаётся');
 }
 $('lrun').onclick=async()=>{
@@ -591,7 +591,7 @@ $('lrun').onclick=async()=>{
       list.sort((a,b)=>a.blockTime-b.blockTime);
       for(const[j,x]of list.slice(-max).entries()){
         say(`Колл ${i+1} из ${calls.length}: транзакция ${j+1}…`);
-        const t=await rq('getTransaction',[x.signature,{encoding:'jsonParsed',maxSupportedTransactionVersion:0}]);
+        let t;try{t=await rq('getTransaction',[x.signature,{encoding:'jsonParsed',maxSupportedTransactionVersion:1}])}catch(e){notes.push(`${c.mint.slice(0,6)}: транзакция не прочиталась (${e.message.slice(0,60)})`)}
         if(!t)continue;
         const who=t.transaction.message.accountKeys[0].pubkey,amt=list=>sum((list||[]).filter(b=>b.mint===c.mint&&b.owner===who).map(b=>b.uiTokenAmount.uiAmount||0));
         if(amt(t.meta.postTokenBalances)<=amt(t.meta.preTokenBalances))continue;
@@ -608,7 +608,7 @@ $('lrun').onclick=async()=>{
         const a=await rq('getSignaturesForAddress',[w,{limit:1000,before}]);
         if(a.length)last=a[a.length-1].signature;
         if(a.length<1000){
-          const t=last&&await rq('getTransaction',[last,{encoding:'jsonParsed',maxSupportedTransactionVersion:0}]);
+          const t=last&&await rq('getTransaction',[last,{encoding:'jsonParsed',maxSupportedTransactionVersion:1}]);
           if(t){const keys=t.transaction.message.accountKeys,k=keys.findIndex((_,n)=>t.meta.postBalances[n]<t.meta.preBalances[n]);if(k>=0&&keys[k].pubkey!==w)funder[w]=keys[k].pubkey}
           break;
         }
