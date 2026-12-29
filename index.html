@@ -40,11 +40,12 @@ textarea{width:100%;min-height:140px;font:16px system-ui;border-radius:16px;padd
 .chips{display:grid;grid-template-columns:64px repeat(3,1fr);align-items:center;gap:8px;margin-top:8px}.chips span{font-size:13px;color:var(--mute)}
 .chips button{margin:0;padding:9px 0;background:var(--soft);color:var(--ink);font-size:14px;border-radius:12px}.chips button.on{background:var(--act);color:var(--on)}
 .box svg text{font-size:11px;fill:var(--mute)}
+.sw button{margin:0;padding:11px 4px;background:var(--soft);color:var(--ink);border:0}.sw button.on{background:var(--act);color:var(--on)}
 </style>
 </head>
 <body>
 <h1>Разбор Solana</h1>
-<label class="sw">Кошелёк<input type="checkbox" id="mode" aria-label="Режим коллов">Коллы</label>
+<div class="sw" id="modes"><button data-m="w">Кошелёк</button><button data-m="c">Коллы</button><button data-m="l">Связи</button></div>
 <div id="wm">
 <div class="box">
 <input id="w" placeholder="Публичный адрес кошелька" autocomplete="off">
@@ -462,7 +463,6 @@ $('sim').onclick=async()=>{
   const row=(a,v)=>`<div class="row"><span>${a}</span><b>${v}</b></div>`,sol=v=>`${v<0?'-':''}$${f(Math.abs(v),2)}`;
   $('simo').innerHTML=row('Итоговый баланс',sol(b))+row('Прибыль или убыток',`<span class="${b>start?'up':'down'}">${sol(b-start)}<br>${f(100*(b/start-1),1)}%</span>`)+row('Из них комиссии',sol(costs))+row('Макс. просадка',sol(dd))+row('Сделок, в плюс',`${n}, ${wins}`)+`<svg viewBox="0 0 300 80" width="100%"><polyline fill="none" stroke="currentColor" points="${pts}"/></svg>`+(n<OK.length?`<p>Баланса хватило только на ${n} из ${OK.length} коллов.</p>`:'');
 };
-$('mode').onchange=()=>{const c=$('mode').checked;try{localStorage.mode=c?1:''}catch(e){}$('wm').hidden=c;$('cm').hidden=!c};
 const CA=/(?<![A-Za-z0-9])[1-9A-HJ-NP-Za-km-z]{32,44}(?![A-Za-z0-9])/g;
 function parseText(s){
   const out=[];let ts=0;
@@ -529,8 +529,93 @@ $('run').onclick=async()=>{
   }catch(e){$('mst').textContent='Ошибка: '+e.message}
   finally{$('run').disabled=false}
 };
-try{if(localStorage.mode){$('mode').checked=true;$('mode').onchange()}
-  if(localStorage.calls){$('cnt').value=localStorage.cnt||20;$('ch').value=localStorage.chn||'';$('run').click()}}catch(e){}
+try{if(localStorage.calls){$('cnt').value=localStorage.cnt||20;$('ch').value=localStorage.chn||'';$('run').click()}}catch(e){}
+</script>
+<div id="lm" hidden>
+<div class="box">
+<p>Коллы с датой (28.12.2026 14:05 и адрес). Пустое поле: берутся проверенные во вкладке «Коллы». Ключ Helius берётся из вкладки «Кошелёк».</p>
+<textarea id="ltxt"></textarea>
+<p>Сколько последних коллов, минут до колла, покупок на колл (максимум):</p>
+<input id="ln" type="number" value="10" min="2"><input id="lw" type="number" value="5" min="1"><input id="lmax" type="number" value="60" min="10">
+<button id="lrun">Найти связанные кошельки</button>
+</div>
+<p id="lst2" role="status"></p>
+<div id="lres"></div>
+</div>
+<script>
+function setMode(m){
+  $('wm').hidden=m!=='w';$('cm').hidden=m!=='c';$('lm').hidden=m!=='l';
+  for(const b of $('modes').children)b.className=b.dataset.m===m?'on':'';
+  try{localStorage.mode=m}catch(e){}
+}
+$('modes').onclick=e=>{const b=e.target.closest('[data-m]');if(b)setMode(b.dataset.m)};
+let startMode='w';try{startMode=['c','l'].includes(localStorage.mode)?localStorage.mode:localStorage.mode==='1'?'c':'w'}catch(e){}
+setMode(startMode);
+async function rq(method,params){
+  for(let t=1;;t++){try{return await rpc(method,params)}catch(e){if(t>=4)throw e;await sleep(1500*t)}}
+}
+$('lrun').onclick=async()=>{
+  const say=t=>$('lst2').textContent=t;
+  if(!$('k').value.trim()){say('Впиши ключ Helius во вкладке «Кошелёк».');return}
+  $('lrun').disabled=true;$('lres').innerHTML='';
+  try{
+    let calls=$('ltxt').value.trim()?parseText($('ltxt').value):JSON.parse(localStorage.calls||'[]');
+    const seen=new Set();
+    calls=calls.filter(c=>c.ts).sort((a,b)=>a.ts-b.ts).filter(c=>!seen.has(c.mint)&&seen.add(c.mint)).slice(-(+$('ln').value||10));
+    if(calls.length<2){say('Нужно хотя бы два колла с датой.');return}
+    const win=(+$('lw').value||5)*60,max=+$('lmax').value||60,wallets={},notes=[];let done=0;
+    for(const[i,c]of calls.entries()){
+      say(`Колл ${i+1} из ${calls.length}: ищу транзакции…`);
+      let before,list=[],reached=false;
+      for(let pg=0;pg<30&&!reached;pg++){
+        const a=await rq('getSignaturesForAddress',[c.mint,{limit:1000,before}]);
+        list.push(...a.filter(x=>!x.err&&x.blockTime>=c.ts-win&&x.blockTime<=c.ts+60));
+        if(a.length<1000||a[a.length-1].blockTime<c.ts-win)reached=true;else before=a[a.length-1].signature;
+      }
+      if(!reached){notes.push(`${c.mint.slice(0,6)}: слишком много транзакций, пропущен`);continue}
+      done++;
+      if(list.length>max)notes.push(`${c.mint.slice(0,6)}: проверено ${max} из ${list.length} транзакций`);
+      list.sort((a,b)=>a.blockTime-b.blockTime);
+      for(const[j,x]of list.slice(-max).entries()){
+        say(`Колл ${i+1} из ${calls.length}: транзакция ${j+1}…`);
+        const t=await rq('getTransaction',[x.signature,{encoding:'jsonParsed',maxSupportedTransactionVersion:0}]);
+        if(!t)continue;
+        const who=t.transaction.message.accountKeys[0].pubkey,amt=list=>sum((list||[]).filter(b=>b.mint===c.mint&&b.owner===who).map(b=>b.uiTokenAmount.uiAmount||0));
+        if(amt(t.meta.postTokenBalances)<=amt(t.meta.preTokenBalances))continue;
+        const w=wallets[who]=wallets[who]||{};
+        if(!(c.mint in w))w[c.mint]=x.blockTime-c.ts;
+      }
+    }
+    const rep=Object.entries(wallets).filter(([,m])=>Object.keys(m).length>1).sort((a,b)=>Object.keys(b[1]).length-Object.keys(a[1]).length).slice(0,15);
+    const funder={};
+    for(const[i,[w]]of rep.entries()){
+      say(`Ищу, кто пополнял кошелёк ${i+1} из ${rep.length}…`);
+      let before,last;
+      for(let pg=0;pg<5;pg++){
+        const a=await rq('getSignaturesForAddress',[w,{limit:1000,before}]);
+        if(a.length)last=a[a.length-1].signature;
+        if(a.length<1000){
+          const t=last&&await rq('getTransaction',[last,{encoding:'jsonParsed',maxSupportedTransactionVersion:0}]);
+          if(t){const keys=t.transaction.message.accountKeys,k=keys.findIndex((_,n)=>t.meta.postBalances[n]<t.meta.preBalances[n]);if(k>=0&&keys[k].pubkey!==w)funder[w]=keys[k].pubkey}
+          break;
+        }
+        before=last;
+      }
+    }
+    const groups={};for(const[w,f0]of Object.entries(funder))(groups[f0]=groups[f0]||[]).push(w);
+    const shared=Object.entries(groups).filter(([,a])=>a.length>1);
+    const short=a=>a.slice(0,4)+'…'+a.slice(-4),link=a=>`<a href="https://gmgn.ai/sol/address/${a}" target="_blank" rel="noopener">${short(a)}</a>`;
+    const when=v=>v<0?`за ${-v} с до`:`через ${v} с`;
+    $('lres').innerHTML=`<h2>Кошельки на нескольких коллах: ${rep.length}</h2>`
+      +(rep.map(([w,m])=>`<div class="box"><b>${link(w)}</b> · ${Object.keys(m).length} из ${done} коллов${funder[w]?`<br><small>пополнен с ${short(funder[w])}</small>`:''}${Object.entries(m).map(([mint,v])=>`<div class="row"><span>${short(mint)}</span><b>${when(v)}</b></div>`).join('')}</div>`).join('')||'<p>Повторяющихся покупателей не нашлось.</p>')
+      +`<h2>Общий источник пополнения</h2>`+(shared.map(([f0,a])=>`<div class="box">С ${link(f0)}: ${a.map(link).join(', ')}</div>`).join('')||'<p>Не найдено.</p>')
+      +notes.map(n=>`<p>${esc(n)}</p>`).join('')+'<button id="lc">Скопировать</button>';
+    const text=`Связанные кошельки по ${done} коллам\n`+rep.map(([w,m])=>`${w} (пополнен с ${funder[w]||'неизвестно'}): `+Object.entries(m).map(([mint,v])=>`${mint} ${when(v)}`).join('; ')).join('\n')+'\n'+notes.join('\n');
+    $('lc').onclick=()=>navigator.clipboard.writeText(text).then(()=>$('lc').textContent='Скопировано');
+    say(`Готово. Проверено коллов: ${done} из ${calls.length}.`);
+  }catch(e){say('Ошибка: '+e.message)}
+  finally{$('lrun').disabled=false}
+};
 </script>
 </body>
 </html>
