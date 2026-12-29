@@ -45,7 +45,7 @@ textarea{width:100%;min-height:140px;font:16px system-ui;border-radius:16px;padd
 </head>
 <body>
 <h1>Разбор Solana</h1>
-<div class="sw" id="modes"><button data-m="w">Кошелёк</button><button data-m="c">Коллы</button><button data-m="l">Связи</button></div>
+<div class="sw" id="modes"><button data-m="w">Кошелёк</button><button data-m="c">Коллы</button><button data-m="l" disabled>Связи <small>скоро</small></button></div>
 <div id="wm">
 <div class="box">
 <input id="w" placeholder="Публичный адрес кошелька" autocomplete="off">
@@ -535,8 +535,8 @@ try{if(localStorage.calls){$('cnt').value=localStorage.cnt||20;$('ch').value=loc
 <div class="box">
 <p>Коллы с датой (28.12.2026 14:05 и адрес). Пустое поле: берутся проверенные во вкладке «Коллы». Ключ Helius берётся из вкладки «Кошелёк».</p>
 <textarea id="ltxt"></textarea>
-<p>Сколько последних коллов, минут до колла, покупок на колл (максимум):</p>
-<input id="ln" type="number" value="10" min="2"><input id="lw" type="number" value="5" min="1"><input id="lmax" type="number" value="60" min="10">
+<p>Сколько последних коллов, минут до колла, транзакций на колл (выборка):</p>
+<input id="ln" type="number" value="10" min="2"><input id="lw" type="number" value="5" min="1"><input id="lmax" type="number" value="120" min="20">
 <button id="lrun">Найти связанные кошельки</button>
 </div>
 <p id="lst2" role="status"></p>
@@ -549,7 +549,7 @@ function setMode(m){
   try{localStorage.mode=m}catch(e){}
 }
 $('modes').onclick=e=>{const b=e.target.closest('[data-m]');if(b)setMode(b.dataset.m)};
-let startMode='w';try{startMode=['c','l'].includes(localStorage.mode)?localStorage.mode:localStorage.mode==='1'?'c':'w'}catch(e){}
+let startMode='w';try{startMode=localStorage.mode==='c'?'c':localStorage.mode==='1'?'c':'w'}catch(e){}
 setMode(startMode);
 async function rq(method,params){
   for(let t=1;;t++){try{return await rpc(method,params)}catch(e){if(t>=4)throw e;await sleep(1500*t)}}
@@ -578,18 +578,19 @@ $('lrun').onclick=async()=>{
     const win=(+$('lw').value||5)*60,max=+$('lmax').value||60,wallets={},notes=[];let done=0;
     for(const[i,c]of calls.entries()){
       say(`Колл ${i+1} из ${calls.length}: ищу транзакции…`);
-      let before,list=[],reached=false;
-      try{before=await sigAt(c.ts+62)}catch(e){notes.push(`${c.mint.slice(0,6)}: ${e.message}`);continue}
-      for(let pg=0;pg<30&&!reached;pg++){
-        const a=await rq('getSignaturesForAddress',[c.mint,{limit:1000,before}]);
-        list.push(...a.filter(x=>!x.err&&x.blockTime>=c.ts-win&&x.blockTime<=c.ts+60));
-        if(a.length<1000||a[a.length-1].blockTime<c.ts-win)reached=true;else before=a[a.length-1].signature;
+      // выборка из четырёх моментов: начало окна, за 2 мин, за 30 с и сразу после колла
+      const picked=new Map(),each=Math.ceil(max/4);
+      for(const off of[-win,-120,-30,30]){
+        try{const before=await sigAt(c.ts+off+5);
+          const a=await rq('getSignaturesForAddress',[c.mint,{limit:1000,before}]);
+          a.filter(x=>!x.err&&x.blockTime>=c.ts+off-60&&x.blockTime<=c.ts+60&&!picked.has(x.signature)).slice(0,each).forEach(x=>picked.set(x.signature,x));
+        }catch(e){notes.push(`${c.mint.slice(0,6)}: ${e.message.slice(0,60)}`)}
       }
-      if(!reached){notes.push(`${c.mint.slice(0,6)}: слишком много транзакций, пропущен`);continue}
+      if(!picked.size){notes.push(`${c.mint.slice(0,6)}: сделок в эти моменты не нашлось`);continue}
       done++;
-      if(list.length>max)notes.push(`${c.mint.slice(0,6)}: проверено ${max} из ${list.length} транзакций`);
-      list.sort((a,b)=>a.blockTime-b.blockTime);
-      for(const[j,x]of list.slice(-max).entries()){
+      const list=[...picked.values()].sort((a,b)=>a.blockTime-b.blockTime);
+      notes.push(`${c.mint.slice(0,6)}: проверено ${list.length} транзакций`);
+      for(const[j,x]of list.entries()){
         say(`Колл ${i+1} из ${calls.length}: транзакция ${j+1}…`);
         let t;try{t=await rq('getTransaction',[x.signature,{encoding:'jsonParsed',maxSupportedTransactionVersion:1}])}catch(e){notes.push(`${c.mint.slice(0,6)}: транзакция не прочиталась (${e.message.slice(0,60)})`)}
         if(!t)continue;
