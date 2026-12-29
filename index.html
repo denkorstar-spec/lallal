@@ -554,6 +554,18 @@ setMode(startMode);
 async function rq(method,params){
   for(let t=1;;t++){try{return await rpc(method,params)}catch(e){if(t>=4)throw e;await sleep(1500*t)}}
 }
+// любая подпись из блока в нужную секунду: с неё и начинаем листать историю токена назад
+async function sigAt(target){
+  const now=await rq('getSlot',[]);
+  const time=async s=>{for(let i=0;i<8;i++){try{const t=await rpc('getBlockTime',[s+i]);if(t)return[s+i,t]}catch(e){await sleep(300)}}throw new Error('не нашёл блок по времени')};
+  let[a,ta]=await time(now-100),rate=.4,[b,tb]=await time(Math.round(a-(ta-target)/rate));
+  for(let i=0;i<12&&Math.abs(tb-target)>3;i++){
+    if(a!==b&&ta!==tb)rate=Math.min(1,Math.max(.1,(ta-tb)/(a-b)));
+    a=b;ta=tb;[b,tb]=await time(Math.round(b+(target-tb)/rate));
+  }
+  for(let i=0;i<8;i++){try{const k=await rpc('getBlock',[b+i,{transactionDetails:'signatures',rewards:false,maxSupportedTransactionVersion:0}]);if(k?.signatures?.length)return k.signatures[0]}catch(e){await sleep(500)}}
+  throw new Error('блок не отдаётся');
+}
 $('lrun').onclick=async()=>{
   const say=t=>$('lst2').textContent=t;
   if(!$('k').value.trim()){say('Впиши ключ Helius во вкладке «Кошелёк».');return}
@@ -567,6 +579,7 @@ $('lrun').onclick=async()=>{
     for(const[i,c]of calls.entries()){
       say(`Колл ${i+1} из ${calls.length}: ищу транзакции…`);
       let before,list=[],reached=false;
+      try{before=await sigAt(c.ts+62)}catch(e){notes.push(`${c.mint.slice(0,6)}: ${e.message}`);continue}
       for(let pg=0;pg<30&&!reached;pg++){
         const a=await rq('getSignaturesForAddress',[c.mint,{limit:1000,before}]);
         list.push(...a.filter(x=>!x.err&&x.blockTime>=c.ts-win&&x.blockTime<=c.ts+60));
