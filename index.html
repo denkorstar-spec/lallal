@@ -417,6 +417,10 @@ $('chk').onclick=async()=>{
 <p>На один колл, % от текущего баланса (сложный процент)</p><input id="size" type="number" step="any" value="10">
 <p>Комиссия и проскальзывание на одну сторону, %</p><input id="fp" type="number" step="any" value="3">
 <p>Сеть и tip за транзакцию, $</p><input id="net" type="number" step="any" value="0.0015">
+<label class="row"><span>Забрать часть на иксах, остаток оставить</span><input id="moon" type="checkbox" style="width:24px;height:24px;margin:0"></label>
+<p>Фиксировать при росте, % (100 = 2x)</p><input id="mx" type="number" value="100" min="1">
+<p>Какую часть продать, %</p><input id="mp" type="number" value="50" min="1" max="99">
+<p>Остаток продать при откате от пика, % (0 = держать до конца суток)</p><input id="mt" type="number" value="30" min="0" max="95">
 <button id="sim">Прогнать баланс</button>
 <div id="simo"></div>
 </div>
@@ -472,12 +476,29 @@ $('res').onclick=e=>{
   const card=b.closest('[data-i]'),r=ROWS[card.dataset.i];r[b.dataset.k]=+b.dataset.v;card.innerHTML=callCard(r);
   const el=card.querySelector('[data-bal]');if(el&&window.PATH?.[r.mint])el.innerHTML='Этот колл: '+window.PATH[r.mint];
 };
+// до фиксации работает стоп, после неё остаток ведётся по откату от пика
+function moonTrade(r,x,part,sl,trail){
+  let got=0,sold=false,peak=0,last=0;
+  for(const k of r.c){
+    const hi=k[2]/r.inP,lo=k[3]/r.inP;
+    if(!sold){
+      if(lo<=1-sl/100)return{res:-sl,sold};
+      if(hi>=1+x/100){sold=true;got=part*x;peak=hi;last=100*(k[4]/r.inP-1);continue}
+    }else{
+      if(trail&&lo<=peak*(1-trail/100))return{res:got+(1-part)*100*(peak*(1-trail/100)-1),sold};
+      peak=Math.max(peak,hi);
+    }
+    last=100*(k[4]/r.inP-1);
+  }
+  return{res:sold?got+(1-part)*last:last,sold};
+}
 function offList(){try{return JSON.parse(localStorage.off||'{}')}catch(e){return{}}}
 async function resim(){
   const top=document.querySelector('.path')?.scrollTop||0;
   await $('sim').onclick();
   const p=document.querySelector('.path');if(p)p.scrollTop=top;
 }
+for(const id of['moon','mx','mp','mt'])$(id).onchange=()=>{if(window.OK)resim()};
 $('simo').onchange=e=>{
   const m=e.target.dataset.mint;if(!m)return;
   const off=offList();if(e.target.checked)delete off[m];else off[m]=1;
@@ -490,7 +511,8 @@ $('sim').onclick=async()=>{
   if(!window.OK||!OK.length){$('simo').textContent='Сначала нажми «Проверить коллы».';return}
   const start=+$('bal').value,part=+$('size').value/100,fp=(+$('fp').value||0)/100,net=+$('net').value||0;
   if(!(start>0&&part>0&&part<=1)){$('simo').textContent='Введи баланс и процент от 1 до 100.';return}
-  let b=start,peak=start,dd=0,n=0,wins=0,costs=0;const curve=[b];const off=offList(),path=[];let stop=false;
+  let b=start,peak=start,dd=0,n=0,wins=0,costs=0;const curve=[b];const off=offList(),path=[];let stop=false,b0=start,took=0;
+  const moonOn=$('moon').checked,mx=+$('mx').value||100,mp=Math.min(99,+$('mp').value||50)/100,mt=+$('mt').value||0,slv=+$('sl2').value||30;
   for(const r of OK){
     const step=(note,cls)=>path.push(`<label class="${cls||''}"><input type="checkbox" data-mint="${r.mint}" ${off[r.mint]?'':'checked'}><span>${path.length+1}. ${esc(r.name)}<br><small>${new Date(r.ts*1000).toLocaleString('ru',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}</small></span><b>${note}</b></label>`);
     const put=(note,cls)=>{(window.PATH=window.PATH||{})[r.mint]=note;step(note,cls)};
@@ -498,14 +520,17 @@ $('sim').onclick=async()=>{
     if(stop){put('не хватило баланса','off');continue}
     const size=b*part;
     if(b<size+2*net||size<=2*net){stop=true;put('не хватило баланса','off');continue}
-    const gross=size*(1+r.res/100),out=size*(1-fp)*(1+r.res/100)*(1-fp),pnl=out-size-2*net;
-    b+=pnl;costs+=gross-out+2*net;n++;if(pnl>0)wins++;
+    const d=moonOn?moonTrade(r,mx,mp,slv,mt):{res:r.res,sold:false};
+    const n_tx=d.sold?3:2,gross=size*(1+d.res/100),out=size*(1-fp)*(1+d.res/100)*(1-fp),pnl=out-size-n_tx*net;
+    b+=pnl;costs+=gross-out+n_tx*net;n++;if(d.sold)took++;
+    b0+=b0*part*((1-fp)*(1-fp)*(1+r.res/100)-1)-2*net;
+    if(pnl>0)wins++;
     peak=Math.max(peak,b);dd=Math.max(dd,peak-b);curve.push(b);
-    put(`<span class="${pnl>0?'up':'down'}">${pnl>0?'+':'-'}$${f(Math.abs(pnl),2)}</span><br><small>баланс $${f(b,2)}</small>`);
+    put(`<span class="${pnl>0?'up':'down'}">${pnl>0?'+':'-'}$${f(Math.abs(pnl),2)}</span><br><small>${d.sold?`забрал часть, максимум +${f(r.max,0)}% · `:''}баланс $${f(b,2)}</small>`);
   }
   const lo=Math.min(...curve),hi=Math.max(...curve),pts=curve.map((v,i)=>(300*i/Math.max(1,curve.length-1)).toFixed(1)+','+(75-70*(v-lo)/(hi-lo||1)).toFixed(1)).join(' ');
   const row=(a,v)=>`<div class="row"><span>${a}</span><b>${v}</b></div>`,sol=v=>`${v<0?'-':''}$${f(Math.abs(v),2)}`;
-  $('simo').innerHTML=row('Итоговый баланс',sol(b))+row('Прибыль или убыток',`<span class="${b>start?'up':'down'}">${sol(b-start)}<br>${f(100*(b/start-1),1)}%</span>`)+row('Из них комиссии',sol(costs))+row('Макс. просадка',sol(dd))+row('Сделок, в плюс',`${n}, ${wins}`)+`<svg viewBox="0 0 300 80" width="100%"><polyline fill="none" stroke="currentColor" points="${pts}"/></svg>`+`<p>Путь от первого колла к последнему. Сними галочку, чтобы убрать колл из расчёта.</p><button id="allon">Включить все</button><div class="path">${path.join('')}</div>`;
+  $('simo').innerHTML=row('Итоговый баланс',sol(b))+row('Прибыль или убыток',`<span class="${b>start?'up':'down'}">${sol(b-start)}<br>${f(100*(b/start-1),1)}%</span>`)+row('Из них комиссии',sol(costs))+row('Макс. просадка',sol(dd))+row('Сделок, в плюс',`${n}, ${wins}`)+(moonOn?row('Дошли до фиксации',took)+row('Баланс с обычным тейком',sol(b0)):'')+`<svg viewBox="0 0 300 80" width="100%"><polyline fill="none" stroke="currentColor" points="${pts}"/></svg>`+`<p>Путь от первого колла к последнему. Сними галочку, чтобы убрать колл из расчёта.</p><button id="allon">Включить все</button><div class="path">${path.join('')}</div>`;
   if(typeof document!=='undefined')for(const card of document.querySelectorAll('#res [data-i]')){
     const m=ROWS[card.dataset.i].mint,el=card.querySelector('[data-bal]'),ob=card.querySelector('[data-off]');
     if(el)el.innerHTML=window.PATH?.[m]?'Этот колл: '+window.PATH[m]:'Нет данных для расчёта.';
