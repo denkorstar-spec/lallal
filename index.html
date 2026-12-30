@@ -436,7 +436,7 @@ function rateStats(){
   $('rs').innerHTML='<h2>Нарратив и результат</h2><div class="box">'+rows.join('')+'</div>';
 }
 function callCard(r,tp,sl){
-  const head=`<a class="hd" href="https://gmgn.ai/sol/token/${r.mint}" target="_blank" rel="noopener">${esc(r.name)} ↗</a><p>${new Date(r.ts*1000).toLocaleString('ru')}</p>`;
+  const head=`<a class="hd" href="https://gmgn.ai/sol/token/${r.mint}" target="_blank" rel="noopener">${r.no?r.no+'. ':''}${esc(r.name)} ↗</a><p>${new Date(r.ts*1000).toLocaleString('ru')}</p>`;
   if(!r.c)return head+`<p>Нет данных: ${esc(r.why)}</p>`;
   r.tp=r.tp||tp;r.sl=r.sl||sl;r.h=r.h||4;
   const pc=v=>100*(v/r.inP-1),sign=v=>(v>0?'+':'')+f(v,0)+'%';
@@ -562,7 +562,7 @@ $('run').onclick=async()=>{
       if(start+86400<Date.now()/1000)await db(key,{...x});
       }catch(e){x.why='ошибка расчёта: '+e.message;delete x.max;delete x.c}
     }
-    const ok=rows.filter(r=>r.max!==undefined);window.OK=ok;const n=ok.length,pc=v=>f(v,0)+'%',share=fn=>pc(100*ok.filter(fn).length/n);
+    const ok=rows.filter(r=>r.max!==undefined);window.OK=ok;ok.forEach((r,i)=>r.no=i+1);const n=ok.length,pc=v=>f(v,0)+'%',share=fn=>pc(100*ok.filter(fn).length/n);
     const sum1=n?[['Коллов проверено',n],['Дали +50% и больше',share(r=>r.max>=50)],['Дали 2x и больше',share(r=>r.max>=100)],['Медиана максимума',pc(med(ok.map(r=>r.max)))],['Медиана просадки до максимума',pc(med(ok.map(r=>r.dd)))],['Медиана минут до максимума',f(med(ok.map(r=>r.tmax)),0)],['В плюсе через час',share(r=>r.h1>0)],[`Средний итог: тейк ${tp}%, стоп ${sl}%`,pc(sum(ok.map(r=>r.res))/n)]]:[['Коллов проверено',0]];
     const name=$('ch').value.trim()||'Без названия';let saved={};
     try{saved=JSON.parse(localStorage.ch||'{}');if(n){saved[name]={n,avg:sum(ok.map(r=>r.res))/n};localStorage.ch=JSON.stringify(saved)}}catch(e){}
@@ -571,7 +571,7 @@ $('run').onclick=async()=>{
     window.ROWS=rows;
     try{$('res').classList.toggle('hide',!!localStorage.hide)}catch(e){}
     $('res').innerHTML='<div id="rs"></div>'+table('Итоги канала',sum1)+table('Сравнение каналов (средний итог на колл)',Object.entries(saved).sort((a,b)=>b[1].avg-a[1].avg).map(([k,v])=>[`${k} (${v.n})`,pc(v.avg)]))
-      +[...rows.keys()].reverse().map(i=>`<div class="tc" data-i="${i}">${callCard(rows[i],tp,sl)}</div>`).join('')+'<button id="cr">Скопировать разбор</button><button id="ca">Скачать все графики (CSV)</button>';
+      +[...rows.keys()].map(i=>`<div class="tc" data-i="${i}">${callCard(rows[i],tp,sl)}</div>`).join('')+'<button id="cr">Скопировать разбор</button><button id="ca">Скачать все графики (CSV)</button>';
     $('ca').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([ok.map(r=>callCsv(r,24)).join('\n\n')],{type:'text/csv'}));a.download='calls.csv';a.click()};
     const text=`Разбери коллы канала ${name}\n`+sum1.map(x=>x.join(': ')).join('\n')+'\n\n'+rows.map(r=>`${r.name} ${r.mint} ${new Date(r.ts*1000).toISOString()}: ${line(r)}`).join('\n');
     rateStats();
