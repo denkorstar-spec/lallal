@@ -44,6 +44,10 @@ textarea{width:100%;min-height:140px;font:16px system-ui;border-radius:16px;padd
 .hide .chips{display:none}.rate{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:8px}
 .rate button{margin:0;padding:11px 0;background:var(--card);color:var(--ink);border:1px solid var(--line)}
 .rate button.g.on{background:var(--up);color:var(--on)}.rate button.m.on{background:#d99a1e;color:#fff}.rate button.b.on{background:var(--down);color:var(--on)}
+.path{max-height:440px;overflow-y:auto;border-top:1px solid var(--line);margin-top:8px}
+.path label{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--line)}
+.path input{width:22px;height:22px;margin:0;padding:0;flex:none;accent-color:var(--act)}
+.path span{flex:1;min-width:0;overflow-wrap:anywhere}.path b{text-align:right;white-space:nowrap}.path .off{opacity:.45}
 </style>
 </head>
 <body>
@@ -463,22 +467,39 @@ $('res').onclick=e=>{
   const b=e.target.closest('[data-k]');if(!b)return;
   const card=b.closest('[data-i]'),r=ROWS[card.dataset.i];r[b.dataset.k]=+b.dataset.v;card.innerHTML=callCard(r);
 };
+function offList(){try{return JSON.parse(localStorage.off||'{}')}catch(e){return{}}}
+async function resim(){
+  const top=document.querySelector('.path')?.scrollTop||0;
+  await $('sim').onclick();
+  const p=document.querySelector('.path');if(p)p.scrollTop=top;
+}
+$('simo').onchange=e=>{
+  const m=e.target.dataset.mint;if(!m)return;
+  const off=offList();if(e.target.checked)delete off[m];else off[m]=1;
+  try{localStorage.off=JSON.stringify(off)}catch(x){}
+  resim();
+};
+$('simo').onclick=e=>{if(e.target.id==='allon'){try{localStorage.off='{}'}catch(x){}resim()}};
 $('wipe').onclick=async()=>{try{localStorage.removeItem('calls');(await idb).transaction('k','readwrite').objectStore('k').clear()}catch(e){}$('res').innerHTML='';window.OK=null;$('mst').textContent='Сохранённое удалено.'};
 $('sim').onclick=async()=>{
   if(!window.OK||!OK.length){$('simo').textContent='Сначала нажми «Проверить коллы».';return}
   const start=+$('bal').value,part=+$('size').value/100,fp=(+$('fp').value||0)/100,net=+$('net').value||0;
   if(!(start>0&&part>0&&part<=1)){$('simo').textContent='Введи баланс и процент от 1 до 100.';return}
-  let b=start,peak=start,dd=0,n=0,wins=0,costs=0;const curve=[b];
+  let b=start,peak=start,dd=0,n=0,wins=0,costs=0;const curve=[b];const off=offList(),path=[];let stop=false;
   for(const r of OK){
+    const step=(note,cls)=>path.push(`<label class="${cls||''}"><input type="checkbox" data-mint="${r.mint}" ${off[r.mint]?'':'checked'}><span>${path.length+1}. ${esc(r.name)}<br><small>${new Date(r.ts*1000).toLocaleString('ru',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}</small></span><b>${note}</b></label>`);
+    if(off[r.mint]){step('отключён','off');continue}
+    if(stop){step('не хватило баланса','off');continue}
     const size=b*part;
-    if(b<size+2*net||size<=2*net)break;
+    if(b<size+2*net||size<=2*net){stop=true;step('не хватило баланса','off');continue}
     const gross=size*(1+r.res/100),out=size*(1-fp)*(1+r.res/100)*(1-fp),pnl=out-size-2*net;
     b+=pnl;costs+=gross-out+2*net;n++;if(pnl>0)wins++;
     peak=Math.max(peak,b);dd=Math.max(dd,peak-b);curve.push(b);
+    step(`<span class="${pnl>0?'up':'down'}">${pnl>0?'+':'-'}$${f(Math.abs(pnl),2)}</span><br><small>баланс $${f(b,2)}</small>`);
   }
   const lo=Math.min(...curve),hi=Math.max(...curve),pts=curve.map((v,i)=>(300*i/Math.max(1,curve.length-1)).toFixed(1)+','+(75-70*(v-lo)/(hi-lo||1)).toFixed(1)).join(' ');
   const row=(a,v)=>`<div class="row"><span>${a}</span><b>${v}</b></div>`,sol=v=>`${v<0?'-':''}$${f(Math.abs(v),2)}`;
-  $('simo').innerHTML=row('Итоговый баланс',sol(b))+row('Прибыль или убыток',`<span class="${b>start?'up':'down'}">${sol(b-start)}<br>${f(100*(b/start-1),1)}%</span>`)+row('Из них комиссии',sol(costs))+row('Макс. просадка',sol(dd))+row('Сделок, в плюс',`${n}, ${wins}`)+`<svg viewBox="0 0 300 80" width="100%"><polyline fill="none" stroke="currentColor" points="${pts}"/></svg>`+(n<OK.length?`<p>Баланса хватило только на ${n} из ${OK.length} коллов.</p>`:'');
+  $('simo').innerHTML=row('Итоговый баланс',sol(b))+row('Прибыль или убыток',`<span class="${b>start?'up':'down'}">${sol(b-start)}<br>${f(100*(b/start-1),1)}%</span>`)+row('Из них комиссии',sol(costs))+row('Макс. просадка',sol(dd))+row('Сделок, в плюс',`${n}, ${wins}`)+`<svg viewBox="0 0 300 80" width="100%"><polyline fill="none" stroke="currentColor" points="${pts}"/></svg>`+`<p>Путь от первого колла к последнему. Сними галочку, чтобы убрать колл из расчёта.</p><button id="allon">Включить все</button><div class="path">${path.join('')}</div>`;
 };
 const CA=/(?<![A-Za-z0-9])[1-9A-HJ-NP-Za-km-z]{32,44}(?![A-Za-z0-9])/g;
 function parseText(s){
