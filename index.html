@@ -41,6 +41,9 @@ textarea{width:100%;min-height:140px;font:16px system-ui;border-radius:16px;padd
 .chips button{margin:0;padding:9px 0;background:var(--soft);color:var(--ink);font-size:14px;border-radius:12px}.chips button.on{background:var(--act);color:var(--on)}
 .box svg text{font-size:11px;fill:var(--mute)}
 .sw button{margin:0;padding:11px 4px;background:var(--soft);color:var(--ink);border:0}.sw button.on{background:var(--act);color:var(--on)}
+.hide .chips{display:none}.rate{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:8px}
+.rate button{margin:0;padding:11px 0;background:var(--card);color:var(--ink);border:1px solid var(--line)}
+.rate button.g.on{background:var(--up);color:var(--on)}.rate button.m.on{background:#d99a1e;color:#fff}.rate button.b.on{background:var(--down);color:var(--on)}
 </style>
 </head>
 <body>
@@ -421,6 +424,13 @@ async function db(key,val){try{const d=await idb;return await new Promise(ok=>{c
 function callCsv(r,hours){
   return`# token=${r.name} mint=${r.mint} call_utc=${new Date(r.ts*1000).toISOString()}\nmin_from_entry,open_pct,high_pct,low_pct,close_pct,volume_usd\n`+r.c.filter(k=>k[0]<=r.start+hours*3600).map(k=>[Math.round((k[0]-r.start)/60),...k.slice(1,5).map(v=>+(100*(v/r.inP-1)).toFixed(1)),Math.round(k[5])].join(',')).join('\n');
 }
+function rates(){try{return JSON.parse(localStorage.rates||'{}')}catch(e){return{}}}
+const RN={g:'Хороший',m:'Средний',b:'Плохой'};
+function rateStats(){
+  const all=rates(),rows=Object.entries(RN).map(([k,n])=>{const a=ROWS.filter(r=>r.max!==undefined&&all[r.mint]===k);
+    return`<div class="row"><span>${n} (${a.length})</span><b>${a.length?`в плюс ${f(100*a.filter(r=>r.res>0).length/a.length,0)}%, средний ${f(sum(a.map(r=>r.res))/a.length,0)}%`:'—'}</b></div>`});
+  $('rs').innerHTML='<h2>Нарратив и результат</h2><div class="box">'+rows.join('')+'</div>';
+}
 function callCard(r,tp,sl){
   const head=`<a class="hd" href="https://gmgn.ai/sol/token/${r.mint}" target="_blank" rel="noopener">${esc(r.name)} ↗</a><p>${new Date(r.ts*1000).toLocaleString('ru')}</p>`;
   if(!r.c)return head+`<p>Нет данных: ${esc(r.why)}</p>`;
@@ -438,9 +448,16 @@ function callCard(r,tp,sl){
   const dot=hit&&hit[0]<=end?`<circle cx="${X(hit[0]+150)}" cy="${Y(res)}" r="5" fill="var(--${lost?'down':'up'})"/>`:'';
   const svg=`<svg viewBox="0 0 320 178" width="100%">${level(r.tp,'up','5 4')}${level(0,'mute','1 3')}${level(-r.sl,'down','5 4')}${bars}<circle cx="36" cy="${Y(0)}" r="4" fill="currentColor"/>${dot}<text x="36" y="175">вход</text><text x="160" y="175">${r.h/2} ч</text><text x="296" y="175">${r.h} ч</text></svg>`;
   const chips=(name,key,list,pre,suf)=>`<div class="chips"><span>${name}</span>${list.map(n=>`<button data-k="${key}" data-v="${n}" class="${r[key]==n?'on':''}">${pre}${n}${suf}</button>`).join('')}</div>`;
-  return head+`<div class="badge ${res>0?'up':'down'}">${res>0?'В плюс':'В минус'} ${sign(res)} · ${why}</div><div class="box">${svg}${chips('Стоп','sl',[20,30,50],'-','%')}${chips('Тейк','tp',[30,50,100],'+','%')}${chips('Период','h',[1,4,24],'',' ч')}</div><button data-copy>Скопировать график</button><p>Максимум за сутки ${sign(r.max)} через ${f(r.tmax,0)} мин</p>`;
+  return head+`<div class="badge ${res>0?'up':'down'}">${res>0?'В плюс':'В минус'} ${sign(res)} · ${why}</div><div class="box">${svg}<button data-hide>Скрыть или показать меню</button>${chips('Стоп','sl',[20,30,50],'-','%')}${chips('Тейк','tp',[30,50,100],'+','%')}${chips('Период','h',[1,4,24],'',' ч')}</div><p>Оценка нарратива</p><div class="rate">${Object.entries(RN).map(([k,n])=>`<button data-rate="${k}" class="${k}${rates()[r.mint]===k?' on':''}">${n}</button>`).join('')}</div><button data-copy>Скопировать график</button><p>Максимум за сутки ${sign(r.max)} через ${f(r.tmax,0)} мин</p>`;
 }
 $('res').onclick=e=>{
+  if(e.target.closest('[data-hide]')){const h=$('res').classList.toggle('hide');try{localStorage.hide=h?1:''}catch(x){}return}
+  const rt=e.target.closest('[data-rate]');
+  if(rt){const card=rt.closest('[data-i]'),r=ROWS[card.dataset.i],all=rates();
+    if(all[r.mint]===rt.dataset.rate)delete all[r.mint];else all[r.mint]=rt.dataset.rate;
+    try{localStorage.rates=JSON.stringify(all)}catch(x){}
+    for(const b of rt.parentNode.children)b.classList.toggle('on',all[r.mint]===b.dataset.rate);
+    rateStats();return}
   const cp=e.target.closest('[data-copy]');
   if(cp){navigator.clipboard.writeText(callCsv(ROWS[cp.closest('[data-i]').dataset.i],24)).then(()=>cp.textContent='Скопировано');return}
   const b=e.target.closest('[data-k]');if(!b)return;
@@ -520,11 +537,13 @@ $('run').onclick=async()=>{
     const table=(h,list)=>`<h2>${h}</h2><table>${list.map(([a,b])=>`<tr><td>${esc(a)}</td><td>${b}</td></tr>`).join('')}</table>`;
     const line=r=>r.max===undefined?`${r.name}: ${r.why}`:`макс. ${pc(r.max)} за ${f(r.tmax,0)} мин, просадка до него ${pc(r.dd)}, через час ${pc(r.h1)}, через сутки ${pc(r.d1)}, по тейку и стопу ${pc(r.res)}`;
     window.ROWS=rows;
-    $('res').innerHTML=table('Итоги канала',sum1)+table('Сравнение каналов (средний итог на колл)',Object.entries(saved).sort((a,b)=>b[1].avg-a[1].avg).map(([k,v])=>[`${k} (${v.n})`,pc(v.avg)]))
+    try{$('res').classList.toggle('hide',!!localStorage.hide)}catch(e){}
+    $('res').innerHTML='<div id="rs"></div>'+table('Итоги канала',sum1)+table('Сравнение каналов (средний итог на колл)',Object.entries(saved).sort((a,b)=>b[1].avg-a[1].avg).map(([k,v])=>[`${k} (${v.n})`,pc(v.avg)]))
       +[...rows.keys()].reverse().map(i=>`<div class="tc" data-i="${i}">${callCard(rows[i],tp,sl)}</div>`).join('')+'<button id="cr">Скопировать разбор</button><button id="ca">Скачать все графики (CSV)</button>';
     $('ca').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([ok.map(r=>callCsv(r,24)).join('\n\n')],{type:'text/csv'}));a.download='calls.csv';a.click()};
     const text=`Разбери коллы канала ${name}\n`+sum1.map(x=>x.join(': ')).join('\n')+'\n\n'+rows.map(r=>`${r.name} ${r.mint} ${new Date(r.ts*1000).toISOString()}: ${line(r)}`).join('\n');
-    $('cr').onclick=()=>navigator.clipboard.writeText(text).then(()=>$('cr').textContent='Скопировано');
+    rateStats();
+    $('cr').onclick=()=>navigator.clipboard.writeText(text+'\n\nОценки нарратива\n'+rows.filter(r=>rates()[r.mint]).map(r=>r.name+': '+RN[rates()[r.mint]]).join('\n')).then(()=>$('cr').textContent='Скопировано');
     $('mst').textContent='Готово.'+(nodate?` Без даты пропущено: ${nodate}.`:'');
   }catch(e){$('mst').textContent='Ошибка: '+e.message}
   finally{$('run').disabled=false}
