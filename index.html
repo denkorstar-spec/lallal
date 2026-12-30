@@ -254,9 +254,9 @@ $('go').onclick=async()=>{
 const cache={};
 function ema(a,n){let e=a[0];for(const x of a)e+=(x-e)*2/(n+1);return e}
 function rsi(a){if(a.length<15)return NaN;let u=0,d=0;for(let i=1;i<a.length;i++){const c=a[i]-a[i-1],g=Math.max(c,0),l=Math.max(-c,0);if(i<=14){u+=g/14;d+=l/14}else{u=(u*13+g)/14;d=(d*13+l)/14}}return 100-100/(1+u/d)}
-async function candles(pool,mint,before){
-  const id=pool+before;if(cache[id])return cache[id];
-  const url=`https://api.geckoterminal.com/api/v2/networks/solana/pools/${pool}/ohlcv/minute?aggregate=5&limit=1000&currency=usd&token=${mint}&before_timestamp=${before}`;
+async function candles(pool,mint,before,agg=5){
+  const id=pool+before+'_'+agg;if(cache[id])return cache[id];
+  const url=`https://api.geckoterminal.com/api/v2/networks/solana/pools/${pool}/ohlcv/minute?aggregate=${agg}&limit=1000&currency=usd&token=${mint}&before_timestamp=${before}`;
   for(let t=1;t<=4;t++){
     await sleep(12500);
     try{const r=await fetch(url);
@@ -429,6 +429,7 @@ $('chk').onclick=async()=>{
 <p>Фиксировать при росте, % (100 = 2x)</p><input id="mx" type="number" value="100" min="1">
 <p>Какую часть продать, %</p><input id="mp" type="number" value="50" min="1" max="99">
 <p>Остаток продать при откате от пика, % (0 = держать до конца суток)</p><input id="mt" type="number" value="30" min="0" max="95">
+<label class="row"><span>Ждать 2 минуты перед входом</span><input id="wait" type="checkbox" style="width:24px;height:24px;margin:0"></label>
 <button id="sim">Прогнать баланс</button>
 <div id="simo"></div>
 </div>
@@ -451,19 +452,19 @@ function callCard(r,tp,sl){
   const head=`<a class="hd" href="https://gmgn.ai/sol/token/${r.mint}" target="_blank" rel="noopener">${r.no?r.no+'. ':''}${esc(r.name)} ↗</a><p>${new Date(r.ts*1000).toLocaleString('ru')}</p>`;
   if(!r.c)return head+`<p>Нет данных: ${esc(r.why)}</p>`;
   const o=cfg(r,0,0),custom=!!cfgs()[r.mint];r.view=r.view||4;
-  const pc=v=>100*(v/r.inP-1),sign=v=>(v>0?'+':'')+f(v,0)+'%';
-  const ev=evalCall(r,o),res=ev.res,hit=ev.at,lost=ev.why==='стоп',why=ev.why+(hit?` через ${ev.mins} мин`:'');
-  const top=o.moon?o.mx:o.tp,end=r.start+r.view*3600,c=r.c.filter(k=>k[0]<=end);
+  const ev=evalCall(r,o),pc=v=>100*(v/ev.inP-1),sign=v=>(v>0?'+':'')+f(v,0)+'%';
+  const res=ev.res,hit=ev.at,lost=ev.why==='стоп',why=ev.why+(hit?` через ${ev.mins} мин`:'')+(ev.late?' (без задержки: нет минутных свечей)':'');
+  const top=o.moon?o.mx:o.tp,end=ev.start+r.view*3600,c=ev.src.filter(k=>k[0]<=end);
   const lo=Math.min(-o.sl,...c.map(k=>pc(k[3]))),hi=Math.max(top,...c.map(k=>pc(k[2])));
   const w=Math.max(.8,280*300/(r.view*3600)*.7);
-  const X=t=>(36+280*(t-r.start)/(r.view*3600)).toFixed(1),Y=p=>(8+150*(hi-p)/(hi-lo)).toFixed(1);
+  const X=t=>(36+280*(t-ev.start)/(r.view*3600)).toFixed(1),Y=p=>(8+150*(hi-p)/(hi-lo)).toFixed(1);
   const bars=c.map(k=>{const x=X(k[0]+150),col=k[4]>=k[1]?'var(--up)':'var(--down)';return`<line x1="${x}" x2="${x}" y1="${Y(pc(k[2]))}" y2="${Y(pc(k[3]))}" stroke="${col}"/><rect x="${(x-w/2).toFixed(1)}" width="${w.toFixed(1)}" y="${Y(pc(Math.max(k[1],k[4])))}" height="${Math.max(1,Math.abs(Y(pc(k[1]))-Y(pc(k[4])))).toFixed(1)}" fill="${col}"/>`}).join('');
   const level=(p,col,dash)=>`<line x1="36" x2="316" y1="${Y(p)}" y2="${Y(p)}" stroke="var(--${col})" stroke-dasharray="${dash}"/><text x="0" y="${(p>0?Math.min(+Y(p),Y(0)-13):p<0?Math.max(+Y(p),+Y(0)+13):+Y(0))+4}">${sign(p)}</text>`;
   const dot=hit&&hit[0]<=end?`<circle cx="${X(hit[0]+150)}" cy="${Y(lost?-o.sl:pc(hit[1])>res?res:Math.min(pc(hit[2]),Math.max(res,pc(hit[3]))))}" r="5" fill="var(--${lost?'down':'up'})"/>`:'';
   const svg=`<svg viewBox="0 0 320 196" width="100%">${level(top,'up','5 4')}${level(0,'mute','1 3')}${level(-o.sl,'down','5 4')}${bars}<circle cx="36" cy="${Y(0)}" r="4" fill="currentColor"/>${dot}<text x="36" y="193">вход</text><text x="160" y="193">${r.view/2} ч</text><text x="296" y="193">${r.view} ч</text></svg>`;
   const field=(label,key)=>`<label>${label}<input type="number" min="0" data-c="${key}" value="${o[key]}"></label>`;
   const chips=`<div class="chips"><span>График</span>${[1,4,24].map(n=>`<button data-view="${n}" class="${r.view==n?'on':''}">${n} ч</button>`).join('')}</div>`;
-  const panel=`<div class="cfg"><div class="grid">${field('Стоп, %','sl')}${field('Тейк, %','tp')}${field('Держать, ч','h')}</div><label class="row"><span>Забрать часть на иксах (вместо тейка)</span><input type="checkbox" data-c="moon" ${o.moon?'checked':''}></label>${o.moon?`<div class="grid">${field('На росте, %','mx')}${field('Продать, %','mp')}${field('Откат, %','mt')}</div>`:''}${custom?'<button data-reset>Сбросить к общим настройкам</button>':'<p>Сейчас общие настройки. Измени любое поле, и они будут свои для этого колла.</p>'}</div>`;
+  const panel=`<div class="cfg"><div class="grid">${field('Стоп, %','sl')}${field('Тейк, %','tp')}${field('Держать, ч','h')}${field('Ждать, мин','w')}</div><label class="row"><span>Забрать часть на иксах (вместо тейка)</span><input type="checkbox" data-c="moon" ${o.moon?'checked':''}></label>${o.moon?`<div class="grid">${field('На росте, %','mx')}${field('Продать, %','mp')}${field('Откат, %','mt')}</div>`:''}${custom?'<button data-reset>Сбросить к общим настройкам</button>':'<p>Сейчас общие настройки. Измени любое поле, и они будут свои для этого колла.</p>'}</div>`;
   return head+`<div class="fold ${res>0?'win':'loss'}"><div class="badge ${res>0?'up':'down'}">${res>0?'В плюс':'В минус'} ${sign(res)} · ${why}</div><div class="box"><div class="inner">${svg}<button data-hide>Скрыть или показать меню</button>${chips}${panel}</div></div></div><button data-off>${typeof offList==='function'&&offList()[r.mint]?'Вернуть в расчёт баланса':'Убрать из расчёта баланса'}</button><div class="box" data-bal>Нажми «Прогнать баланс», чтобы увидеть баланс после этого колла.</div><p>Оценка нарратива</p><div class="rate">${Object.entries(RN).map(([k,n])=>`<button data-rate="${k}" class="${k}${rates()[r.mint]===k?' on':''}">${n}</button>`).join('')}</div><button data-copy>Скопировать график</button><p>Максимум за сутки ${sign(r.max)} через ${f(r.tmax,0)} мин</p>`;
 }
 $('res').onclick=e=>{
@@ -485,6 +486,24 @@ $('res').onclick=e=>{
   if(vb){ROWS[card.dataset.i].view=+vb.dataset.view;redraw(card)}
   else if(e.target.closest('[data-reset]')){const all=cfgs();delete all[ROWS[card.dataset.i].mint];saveCfg(all);redraw(card);refresh()}
 };
+async function needM1(r){
+  if(r.m1)return;
+  const key='m1_'+r.mint+'_'+r.ts,old=await db(key);if(old){r.m1=old;return}
+  try{const d=await(await fetch('https://api.dexscreener.com/tokens/v1/solana/'+r.mint)).json();
+    const ps=d.filter(p=>p.baseToken.address===r.mint).sort((a,b)=>a.pairCreatedAt-b.pairCreatedAt),q=ps.filter(p=>p.pairCreatedAt/1000<=r.ts).pop()||ps[0];
+    if(!q)return;
+    const a=(await candles(q.pairAddress,r.mint,r.ts+960,1)).filter(k=>k[0]>=r.ts&&k[0]<r.ts+900);
+    if(a.length){r.m1=a;await db(key,a)}}catch(e){}
+}
+let loadingM1=false;
+async function loadWait(){
+  if(loadingM1||!window.OK)return;loadingM1=true;
+  try{
+    const list=OK.filter(r=>cfg(r).w>0&&!r.m1);
+    for(const[i,r]of list.entries()){$('mst').textContent=`Минутные свечи: ${i+1} из ${list.length}…`;await needM1(r)}
+    if(list.length){$('mst').textContent=`Минутные свечи загружены: ${list.filter(r=>r.m1).length} из ${list.length}.`;for(const card of document.querySelectorAll('#res [data-i]'))redraw(card);refresh()}
+  }finally{loadingM1=false}
+}
 function saveCfg(all){try{localStorage.cfg=JSON.stringify(all)}catch(x){}}
 function redraw(card){
   const r=ROWS[card.dataset.i];card.innerHTML=callCard(r);
@@ -494,19 +513,24 @@ function refresh(){rateStats();resim()}
 $('res').onchange=e=>{
   const key=e.target.dataset.c,card=e.target.closest('[data-i]');if(!key||!card)return;
   const r=ROWS[card.dataset.i],o=cfg(r);
-  if(key==='moon')o.moon=e.target.checked;else{const v=+e.target.value;if(e.target.value===''||v<0||(v===0&&key!=='mt'))return redraw(card);o[key]=key==='sl'?Math.min(99,v):key==='h'?Math.min(24,v):v}
-  const all=cfgs();all[r.mint]=o;saveCfg(all);redraw(card);refresh();
+  if(key==='moon')o.moon=e.target.checked;else{const v=+e.target.value;if(e.target.value===''||v<0||(v===0&&key!=='mt'&&key!=='w'))return redraw(card);o[key]=key==='w'?Math.min(12,v):key==='sl'?Math.min(99,v):key==='h'?Math.min(24,v):v}
+  const all=cfgs();all[r.mint]=o;saveCfg(all);redraw(card);refresh();loadWait();
 };
 function cfgs(){try{return JSON.parse(localStorage.cfg||'{}')}catch(e){return{}}}
 function common(tp,sl){
   const v=(id,d)=>{const x=typeof $==='function'?$(id)?.value:'';return x===''||x==null?d:+x};
-  return{tp:tp||v('tp',50),sl:sl||v('sl2',30),h:24,moon:typeof $==='function'&&!!$('moon')?.checked,mx:v('mx',100),mp:v('mp',50),mt:v('mt',30)};
+  return{w:typeof $==='function'&&$('wait')?.checked?2:0,tp:tp||v('tp',50),sl:sl||v('sl2',30),h:24,moon:typeof $==='function'&&!!$('moon')?.checked,mx:v('mx',100),mp:v('mp',50),mt:v('mt',30)};
 }
 function cfg(r,tp,sl){return{...common(tp,sl),...cfgs()[r.mint]}}
 function evalCall(r,c){
-  const pc=v=>100*(v/r.inP-1),list=r.c.filter(k=>k[0]<r.start+c.h*3600),part=Math.min(99,c.mp)/100;
+  let inP=r.inP,start=r.start,src=r.c,late=false;
+  if(c.w>0){
+    const target=r.ts+c.w*60,a=(r.m1||[]).filter(k=>k[0]>=target),edge=Math.floor((r.ts+900)/300)*300;
+    if(a.length&&a[0][0]-target<=180){inP=a[0][1];start=a[0][0];src=[...a.filter(k=>k[0]<edge),...r.c.filter(k=>k[0]>=edge)]}else late=true;
+  }
+  const pc=v=>100*(v/inP-1),list=src.filter(k=>k[0]<start+c.h*3600),part=Math.min(99,c.mp)/100;
   let got=0,sold=false,peak=0,last=0;
-  const out=(res,at,why)=>({res,at,why,sold,mins:at?Math.round((at[0]-r.start)/60):0});
+  const out=(res,at,why)=>({res,at,why,sold,inP,start,src,late,mins:at?Math.round((at[0]-start)/60):0});
   for(const k of list){
     if(!sold){
       if(pc(k[3])<=-c.sl)return out(-c.sl,k,'стоп');
@@ -527,7 +551,7 @@ async function resim(){
   await $('sim').onclick();
   const p=document.querySelector('.path');if(p)p.scrollTop=top;
 }
-for(const id of['tp','sl2','moon','mx','mp','mt'])$(id).onchange=()=>{if(!window.OK)return;for(const card of document.querySelectorAll('#res [data-i]'))redraw(card);refresh()};
+for(const id of['tp','sl2','moon','mx','mp','mt','wait'])$(id).onchange=()=>{if(!window.OK)return;for(const card of document.querySelectorAll('#res [data-i]'))redraw(card);refresh();loadWait()};
 $('simo').onchange=e=>{
   const m=e.target.dataset.mint;if(!m)return;
   const off=offList();if(e.target.checked)delete off[m];else off[m]=1;
@@ -556,7 +580,7 @@ $('sim').onclick=async()=>{
     b0+=b0*part*((1-fp)*(1-fp)*(1+d0.res/100)-1)-(d0.sold?3:2)*net;
     if(pnl>0)wins++;
     peak=Math.max(peak,b);dd=Math.max(dd,peak-b);curve.push(b);
-    put(`<span class="${pnl>0?'up':'down'}">${pnl>0?'+':'-'}$${f(Math.abs(pnl),2)}</span><br><small>${d.why}${all[r.mint]?' (свои)':''} · баланс $${f(b,2)}</small>`);
+    put(`<span class="${pnl>0?'up':'down'}">${pnl>0?'+':'-'}$${f(Math.abs(pnl),2)}</span><br><small>${d.why}${d.late?' (без задержки)':''}${all[r.mint]?' (свои)':''} · баланс $${f(b,2)}</small>`);
   }
   const lo=Math.min(...curve),hi=Math.max(...curve),pts=curve.map((v,i)=>(300*i/Math.max(1,curve.length-1)).toFixed(1)+','+(75-70*(v-lo)/(hi-lo||1)).toFixed(1)).join(' ');
   const row=(a,v)=>`<div class="row"><span>${a}</span><b>${v}</b></div>`,sol=v=>`${v<0?'-':''}$${f(Math.abs(v),2)}`;
@@ -631,6 +655,7 @@ $('run').onclick=async()=>{
     const text=`Разбери коллы канала ${name}\n`+sum1.map(x=>x.join(': ')).join('\n')+'\n\n'+rows.map(r=>`${r.name} ${r.mint} ${new Date(r.ts*1000).toISOString()}: ${line(r)}`).join('\n');
     rateStats();
     $('sim').click();
+    loadWait();
     $('cr').onclick=()=>navigator.clipboard.writeText(text+'\n\nОценки нарратива\n'+rows.filter(r=>rates()[r.mint]).map(r=>r.name+': '+RN[rates()[r.mint]]).join('\n')).then(()=>$('cr').textContent='Скопировано');
     $('mst').textContent='Готово.'+(nodate?` Без даты пропущено: ${nodate}.`:'');
   }catch(e){$('mst').textContent='Ошибка: '+e.message}
