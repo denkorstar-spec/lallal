@@ -84,6 +84,7 @@ input,button{padding:10px 12px;margin-bottom:6px;border-radius:14px}input[type=d
 .tc svg{display:block;width:100%;max-height:30vh}.tc .fold{margin-bottom:6px}.fold .inner{padding:6px}.tc .chips{margin-top:4px}.tc .chips button{padding:6px 0}
 .tc [data-bal]{padding:7px 12px;margin-bottom:6px}.tc [data-bal] br{display:none}.tc [data-bal] small{margin-left:6px}.tc .rate{margin-bottom:6px}.tc .rate button{padding:8px 0}
 .tc details{margin:0;padding:8px 12px;box-shadow:none}.under{height:6px;margin-top:-6px}.nav{margin:6px 0;padding:4px}
+#deck>.tc.cur:not(:has(.fold)){display:flex;flex-direction:column}#deck>.tc:not(:has(.fold))>p{flex:1;display:grid;place-content:center;text-align:center;margin:6px 4px 4px;padding:16px;border:2px dashed var(--line);border-radius:18px}
 </style>
 </head>
 <body>
@@ -934,12 +935,18 @@ for(const box of[$('sim').parentNode,$('run').parentNode]){
 for(const[id,t]of[['dl','Вход через, мин'],['cnt','Сколько коллов']]){const p=document.createElement('p');p.textContent=t;$(id).before(p)}
 $('dl').closest('.fl').previousElementSibling.remove();
 // колода: видна одна карточка, листается свайпом, кнопками и ползунком
-let cur=0;
+let cur=0,tall=0;
+// все карточки не ниже обычной, чтобы пульт не прыгал
+function level(a){
+  const full=a[cur].querySelector('.fold')?a[cur]:a.find(c=>c.querySelector('.fold'));if(!full||full.querySelector('.more')?.open)return;
+  const was=full.classList.contains('cur');full.style.minHeight='';full.classList.add('cur');tall=full.offsetHeight||tall;if(!was)full.classList.remove('cur');
+  for(const c of a)c.style.minHeight=tall?tall+'px':'';
+}
 const cards=()=>[...document.querySelectorAll('#deck>.tc')];
 function show(n,dir=1){
   const a=cards();if(!a.length)return;cur=Math.max(0,Math.min(a.length-1,n));
   a.forEach((c,i)=>{c.classList.toggle('cur',i===cur);c.style.setProperty('--from',30*dir+'px')});
-  $('pos').textContent=`${cur+1} из ${a.length}`;$('jump').value=cur;
+  level(a);$('pos').textContent=`${cur+1} из ${a.length}`;$('jump').value=cur;
 }
 new MutationObserver(()=>{
   const a=[...document.querySelectorAll('#res>.tc')];if(!a.length)return;
