@@ -467,6 +467,18 @@ $('chk').onclick=async()=>{
 <button id="ni">Расставить оценки</button>
 <p id="ns" role="status"></p>
 </div>
+<details id="strat"><summary>Стратегии</summary>
+<p>Считает по проверенным коллам. Старт, % на колл и комиссии берутся из симулятора.</p>
+<div class="two">
+<div class="fl"><p>Тейк, % (1400 = 15x)</p><input id="q_tp" type="number" value="100"></div>
+<div class="fl"><p>Стоп, % (0 = без)</p><input id="q_sl" type="number" value="20"></div>
+<div class="fl"><p>Вход после роста, %</p><input id="q_after" type="number" value="0"></div>
+<div class="fl"><p>Усреднить на -%</p><input id="q_dca" type="number" value="0"></div>
+<label class="row"><span>Весь баланс в каждый колл</span><input id="q_all" type="checkbox" style="width:22px;height:22px;margin:0"></label>
+<button id="q_run">Сравнить</button></div>
+<div id="q_out"></div>
+<p>Серия сделок, % через запятую</p><input id="q_seq" value="100,-20,-20,-20"><div id="q_seqo"></div>
+</details>
 <div id="res"></div>
 </div>
 <script>
@@ -725,7 +737,13 @@ $('run').onclick=async()=>{
       try{
       const key=c.mint+'_'+c.ts+'_'+delay,old=await db(key);
       if(old){Object.assign(x,old);const h=x.c.find(k=>k[3]<=x.inP*(1-sl/100)||k[2]>=x.inP*(1+tp/100));x.res=!h?x.d1:h[3]<=x.inP*(1-sl/100)?-sl:tp;continue}
-      let pairs=[];try{const r=await fetch('https://api.dexscreener.com/tokens/v1/solana/'+c.mint);if(r.ok)pairs=await r.json()}catch(e){}
+      let pairs=[],fail='';
+      for(let t=0;t<3&&!pairs.length;t++){try{const r=await fetch('https://api.dexscreener.com/tokens/v1/solana/'+c.mint);if(r.ok){pairs=await r.json();if(pairs.length)break;fail='пул не найден'}else fail='DexScreener ответил '+r.status}catch(e){fail='DexScreener не ответил'}await sleep(1500*(t+1))}
+      if(!pairs.length){await sleep(12500);
+        try{const r=await fetch(`https://api.geckoterminal.com/api/v2/networks/solana/tokens/${c.mint}/pools`);
+          if(r.ok)pairs=(await r.json()).data.map(d=>({baseToken:{address:c.mint,symbol:d.attributes.name.split(' / ')[0]},pairAddress:d.attributes.address,pairCreatedAt:Date.parse(d.attributes.pool_created_at)}))}catch(e){}
+        if(!pairs.length)x.why=(fail||'пул не найден')+'. Нажми «Проверить коллы» позже';
+      }
       pairs=pairs.filter(p=>p.baseToken.address===c.mint).sort((a,b)=>a.pairCreatedAt-b.pairCreatedAt);
       const q=pairs.filter(p=>p.pairCreatedAt/1000<=c.ts).pop()||pairs[0];
       if(!q)continue;
@@ -905,6 +923,53 @@ new MutationObserver(()=>{
     rows.forEach((r,i)=>r.cells[0].insertAdjacentHTML('beforeend',`<div class="g" style="--w:${100*Math.abs(v[i])/max}%;--c:var(--${v[i]<0?'down':'up'})"></div>`));
   }
 }).observe($('out'),{childList:true});
+}
+</script>
+<script>
+{
+function trade1(r,o){
+  let from=0,base=1;
+  if(o.after){const j=r.c.findIndex(k=>k[2]/r.inP>=1+o.after/100);if(j<0)return;from=j+1;base=1+o.after/100}
+  if(from>=r.c.length)return;
+  let avg=1,mult=1,last=1,max=1;
+  for(const k of r.c.slice(from)){
+    const hi=k[2]/r.inP/base,lo=k[3]/r.inP/base;let added=false;
+    if(o.dca&&mult===1&&lo<=1-o.dca/100&&(!o.sl||o.dca<o.sl)){mult=2;avg=2/(1+1/(1-o.dca/100));added=true}
+    if(o.sl&&lo<=avg*(1-o.sl/100))return{res:-o.sl,mult};
+    if(!added&&o.tp&&hi>=avg*(1+o.tp/100))return{res:o.tp,mult};
+    last=k[4]/r.inP/base;
+  }
+  return{res:100*(last/avg-1),mult};
+}
+function account(list,o){
+  const start=+$('bal').value||10,part=o.all?1:(+$('size').value||10)/100,fp=(+$('fp').value||0)/100,net=+$('net').value||0;
+  let b=start,n=0,w=0;
+  for(const r of list){
+    const t=trade1(r,o);if(!t)continue;
+    if(b<=3*net)break;
+    const inv=Math.min(b-3*net,b*part*t.mult),pnl=inv*((1-fp)*(1-fp)*(1+t.res/100)-1)-(t.mult>1?3:2)*net;
+    b+=pnl;n++;if(pnl>0)w++;
+  }
+  return{b,n,w};
+}
+const line=(name,a)=>`<div class="bar" style="--w:${Math.min(100,100*a.b/((+$('bal').value||10)*1.5))}%"><div class="row"><span>${name}<br><small>${a.n} сд., винрейт ${a.n?f(100*a.w/a.n,0):0}%</small></span><b>$${f(a.b,2)}</b></div></div>`;
+$('q_run').onclick=()=>{
+  if(!window.OK?.length){$('q_out').textContent='Сначала нажми «Проверить коллы».';return}
+  const off=offList(),list=OK.filter(r=>!off[r.mint]),v=id=>Math.max(0,+$(id).value||0),all=$('q_all').checked;
+  const mine={tp:v('q_tp'),sl:Math.min(99,v('q_sl')),after:v('q_after'),dca:Math.min(95,v('q_dca')),all};
+  const presets=[['Мои поля',mine],['15x без стопа',{tp:1400}],['+100 / -20',{tp:100,sl:20}],['+100 / -30',{tp:100,sl:30}],['Усреднение -20, тейк 2x, стоп -50',{tp:100,sl:50,dca:20}],['Вход после 2x, +50 / -30',{tp:50,sl:30,after:100}],['Вход после 3x, +50 / -30',{tp:50,sl:30,after:200}]];
+  const groups=(title,key,names)=>`<h2>${title}</h2>`+names.map((name,i)=>line(name,account(list.filter(r=>key(new Date(r.ts*1000))===i),mine))).join('');
+  $('q_out').innerHTML='<h2>Стратегии</h2>'+presets.map(([name,o])=>line(name,account(list,{...o,all}))).join('')
+    +'<h2>Сколько дошли до иксов</h2>'+[2,3,5,10,15].map(x=>{const n=list.filter(r=>r.c.some(k=>k[2]/r.inP>=x)).length;return`<div class="bar" style="--w:${list.length?100*n/list.length:0}%"><div class="row"><span>${x}x</span><b>${n} из ${list.length}</b></div></div>`}).join('')
+    +groups('По времени, мои поля',d=>Math.floor(d.getHours()/6),['00–06','06–12','12–18','18–24'])
+    +groups('По сессиям (UTC), мои поля',d=>{const h=d.getUTCHours();return h<7?0:h<13?1:h<21?2:3},['Азия 00–07','Европа 07–13','США 13–21','Ночь 21–24']);
+};
+const seq=()=>{
+  const a=$('q_seq').value.split(/[,; ]+/).map(Number).filter(Number.isFinite),fp=(+$('fp').value||0)/100;
+  const go=c=>100*(a.reduce((b,x)=>b*c*(1+x/100),1)-1);
+  $('q_seqo').innerHTML=`<p>Сложный процент на весь баланс: без комиссий ${f(go(1),1)}%, с комиссиями ${f(go((1-fp)*(1-fp)),1)}%</p>`;
+};
+$('q_seq').oninput=seq;seq();
 }
 </script>
 </body>
