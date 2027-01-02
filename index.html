@@ -79,6 +79,11 @@ input,button{padding:10px 12px;margin-bottom:6px;border-radius:14px}input[type=d
 .under{height:9px;margin:-9px 14px 0;border-radius:0 0 22px 22px;background:color-mix(in srgb,var(--card) 70%,#8a96c4);opacity:.8}.under+.under{margin:0 28px;opacity:.5}
 .nav{position:sticky;bottom:calc(8px + env(safe-area-inset-bottom,0px));z-index:5;display:grid;grid-template-columns:64px 1fr 64px;gap:8px;align-items:center;margin:8px 0;padding:6px;border-radius:22px;background:color-mix(in srgb,var(--card) 65%,#0000);-webkit-backdrop-filter:blur(20px) saturate(180%);backdrop-filter:blur(20px) saturate(180%);border:1px solid #ffffff90;box-shadow:0 8px 24px #2a388033}
 .nav button{margin:0;font-size:20px;padding:6px}.nav div{text-align:center;font-weight:700}.nav input{padding:0;margin:0;background:none;border:0}
+/* карточка на один экран, пульт на месте */
+.nav{position:static}#deck>.tc{padding:8px}.meta{display:flex;justify-content:space-between;margin:0 4px 6px;font-size:13px;color:var(--mute)}.meta b{color:var(--ink)}
+.tc svg{display:block;width:100%;max-height:30vh}.tc .fold{margin-bottom:6px}.fold .inner{padding:6px}.tc .chips{margin-top:4px}.tc .chips button{padding:6px 0}
+.tc [data-bal]{padding:7px 12px;margin-bottom:6px}.tc [data-bal] br{display:none}.tc [data-bal] small{margin-left:6px}.tc .rate{margin-bottom:6px}.tc .rate button{padding:8px 0}
+.tc details{margin:0;padding:8px 12px;box-shadow:none}.under{height:6px;margin-top:-6px}.nav{margin:6px 0;padding:4px}
 </style>
 </head>
 <body>
@@ -196,7 +201,7 @@ function stats({closed,open,skipped,fees,dep,big}){
     ['Издержки сверх комиссии сети',[['Комиссия GMGN (1%), SOL',sum(closed.map(t=>t.gm||0))],['Tips (Jito и другие), SOL',sum(closed.map(t=>t.tip||0))],['Площадка и прочее, SOL',Math.max(0,sum(closed.map(t=>(t.extra||0)-(t.gm||0)-(t.tip||0))))],['Всего, SOL',sum(closed.map(t=>t.extra||0))],['Сделок, где удалось посчитать',closed.filter(t=>t.ex).length]]],
     ['По времени удержания',group((d,t)=>{const m=(t.end-t.start)/60;return m<2?'до 2 мин':m<10?'2–10 мин':m<60?'10–60 мин':'больше часа'})],
     ['По размеру позиции',group((d,t)=>t.spent<=size*1.5?'обычный':t.spent<=size*3?'крупный (1.5–3x)':'очень крупный (3x+)')],
-    ['По сессиям (UTC)',group(d=>{const h=d.getUTCHours();return h<7?'Азия 00–07':h<13?'Европа 07–13':h<21?'США 13–21':'ночь 21–00'})],
+    ['По сессиям',group(d=>{const h=d.getHours();return h>=8&&h<17?'Азия 08–17':h>=17&&h<23?'Европа 17–23':'Америка 23–08'})],
     ['По времени входа',group(hours)],
     ['По дням недели',group(d=>['вс','пн','вт','ср','чт','пт','сб'][d.getDay()])]
   ];
@@ -439,6 +444,7 @@ $('chk').onclick=async()=>{
 <p>Вход через N минут после колла, тейк %, стоп %, сколько последних коллов:</p>
 <input id="dl" type="number" value="1" min="0"><input id="tp" type="number" value="50" min="1"><input id="sl2" type="number" value="30" min="1" max="99"><input id="cnt" type="number" value="20" min="1">
 <button id="run">Проверить коллы</button>
+<button id="retry">Повторить пустые коллы</button>
 <button id="wipe">Очистить сохранённое</button>
 <details><summary>Перенос и копия данных</summary>
 <button id="bk">Сохранить всё в файл</button>
@@ -518,8 +524,9 @@ function rateStats(){
     return`<div class="row"><span>${n} (${a.length})</span><b>${a.length?`в плюс ${f(100*a.filter(r=>evalCall(r,cfg(r)).res>0).length/a.length,0)}%, средний ${f(sum(a.map(r=>evalCall(r,cfg(r)).res))/a.length,0)}%`:'—'}</b></div>`});
   $('rs').innerHTML='<h2>Нарратив и результат</h2><div class="box">'+rows.join('')+'</div>';
 }
+const SES=['🇨🇳 Азия','🇪🇺 Европа','🇺🇸 Америка'],ses=d=>{const h=d.getHours();return h>=8&&h<17?0:h>=17&&h<23?1:2};
 function callCard(r,tp,sl){
-  const head=`<a class="hd" href="https://gmgn.ai/sol/token/${r.mint}" target="_blank" rel="noopener">${r.no?r.no+'. ':''}${esc(r.name)} ↗</a><p>${new Date(r.ts*1000).toLocaleString('ru')}</p>`;
+  const head=`<a class="hd" href="https://gmgn.ai/sol/token/${r.mint}" target="_blank" rel="noopener">${r.no?r.no+'. ':''}${esc(r.name)} ↗</a><div class="meta"><span>${new Date(r.ts*1000).toLocaleString('ru',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}</span><b>${SES[ses(new Date(r.ts*1000))]}</b></div>`;
   if(!r.c)return head+`<p>Нет данных: ${esc(r.why)}</p>`;
   const o=cfg(r,0,0),custom=!!cfgs()[r.mint];r.view=r.view||4;
   const ev=evalCall(r,o),pc=v=>100*(v/ev.inP-1),sign=v=>(v>0?'+':'')+f(v,0)+'%';
@@ -536,7 +543,7 @@ function callCard(r,tp,sl){
   const field=(label,key)=>`<label>${label}<input type="number" min="0" data-c="${key}" value="${o[key]}"></label>`;
   const chips=`<div class="chips"><span>График</span>${[.25,1,4,24].map(n=>`<button data-view="${n}" class="${r.view==n?'on':''}">${n<1?'15 м':n+' ч'}</button>`).join('')}</div>`;
   const panel=`<div class="cfg"><div class="grid">${field('Стоп, %','sl')}${field('Тейк, %','tp')}${field('Держать, ч','h')}${field('Ждать, мин','w')}</div><label class="row"><span>Забрать часть на иксах (вместо тейка)</span><input type="checkbox" data-c="moon" ${o.moon?'checked':''}></label>${o.moon?`<div class="grid">${field('На росте, %','mx')}${field('Продать, %','mp')}${field('Откат, %','mt')}</div>`:''}${custom?'<button data-reset>Сбросить к общим настройкам</button>':'<p>Сейчас общие настройки. Измени любое поле, и они будут свои для этого колла.</p>'}</div>`;
-  return head+`<div class="fold ${res>0?'win':'loss'}"><div class="badge ${res>0?'up':'down'}">${res>0?'В плюс':'В минус'} ${sign(res)} · ${why}</div><div class="box"><div class="inner">${svg}<button data-hide>Скрыть или показать меню</button><p>Вход ${new Date(ev.start*1000).toLocaleTimeString('ru')} по $${ev.inP.toPrecision(3)}, через ${f((ev.start-r.ts)/60,1)} мин после колла${ev.late?'. Минутных свечей нет, задержка не применена':''}</p>${chips}${panel}</div></div></div><button data-off>${typeof offList==='function'&&offList()[r.mint]?'Вернуть в расчёт баланса':'Убрать из расчёта баланса'}</button><div class="box" data-bal>Нажми «Прогнать баланс», чтобы увидеть баланс после этого колла.</div><p>Оценка нарратива</p><div class="rate">${Object.entries(RN).map(([k,n])=>`<button data-rate="${k}" class="${k}${rates()[r.mint]===k?' on':''}">${n}</button>`).join('')}</div>${typeof aiWhy==='function'&&aiWhy()[r.mint]!==undefined?`<p>AI: ${esc(aiWhy()[r.mint])}</p>`:''}<button data-copy>Скопировать график</button><p>Максимум за сутки ${sign(r.max)} через ${f(r.tmax,0)} мин</p>`;
+  return head+`<div class="fold ${res>0?'win':'loss'}"><div class="badge ${res>0?'up':'down'}">${res>0?'В плюс':'В минус'} ${sign(res)} · ${why}</div><div class="box"><div class="inner">${svg}${chips}</div></div></div><div class="box" data-bal>Нажми «Прогнать баланс», чтобы увидеть баланс после этого колла.</div><div class="rate">${Object.entries(RN).map(([k,n])=>`<button data-rate="${k}" class="${k}${rates()[r.mint]===k?' on':''}">${n}</button>`).join('')}</div><details class="more" ${r.open?'open':''}><summary>Настройки и действия</summary><p>Вход ${new Date(ev.start*1000).toLocaleTimeString('ru')} по $${ev.inP.toPrecision(3)}, через ${f((ev.start-r.ts)/60,1)} мин после колла${ev.late?'. Минутных свечей нет, задержка не применена':''}</p>${panel}<button data-off>${typeof offList==='function'&&offList()[r.mint]?'Вернуть в расчёт баланса':'Убрать из расчёта баланса'}</button>${typeof aiWhy==='function'&&aiWhy()[r.mint]!==undefined?`<p>AI: ${esc(aiWhy()[r.mint])}</p>`:''}<button data-copy>Скопировать график</button><p>Максимум за сутки ${sign(r.max)} через ${f(r.tmax,0)} мин</p></details>`;
 }
 $('res').onclick=e=>{
   if(e.target.closest('[data-hide]')){const h=$('res').classList.toggle('hide');try{localStorage.hide=h?1:''}catch(x){}return}
@@ -559,12 +566,14 @@ $('res').onclick=e=>{
 };
 async function needM1(r){
   if(r.m1)return;
-  const key='m1_'+r.mint+'_'+r.ts,old=await db(key);if(old){r.m1=old;return}
+  const key='m1_'+r.mint+'_'+r.ts,old=await db(key);if(Array.isArray(old)){r.m1=old;return}
+  if(old?.fail&&Date.now()-old.fail<216e5)return;
   try{const d=await(await fetch('https://api.dexscreener.com/tokens/v1/solana/'+r.mint)).json();
     const ps=d.filter(p=>p.baseToken.address===r.mint).sort((a,b)=>a.pairCreatedAt-b.pairCreatedAt),q=ps.filter(p=>p.pairCreatedAt/1000<=r.ts).pop()||ps[0];
     if(!q)return;
     const a=(await candles(q.pairAddress,r.mint,r.ts+960,1)).filter(k=>k[0]>=r.ts&&k[0]<r.ts+900);
     if(a.length){r.m1=a;await db(key,a)}}catch(e){}
+  finally{if(!r.m1)await db(key,{fail:Date.now()})}
 }
 let loadingM1=false;
 async function loadWait(){
@@ -581,6 +590,7 @@ function redraw(card){
   const el=card.querySelector('[data-bal]');if(el&&window.PATH?.[r.mint])el.innerHTML='Этот колл: '+window.PATH[r.mint];
 }
 function refresh(){rateStats();resim()}
+$('res').addEventListener('toggle',e=>{const c=e.target.closest?.('[data-i]');if(c&&e.target.matches('.more'))ROWS[c.dataset.i].open=e.target.open},true);
 $('res').onchange=e=>{
   const key=e.target.dataset.c,card=e.target.closest('[data-i]');if(!key||!card)return;
   const r=ROWS[card.dataset.i],o=cfg(r);
@@ -632,6 +642,10 @@ $('simo').onchange=e=>{
 };
 $('simo').onclick=e=>{if(e.target.id==='allon'){try{localStorage.off='{}'}catch(x){}resim()}};
 $('nar').onchange=()=>{if(window.OK)resim()};
+$('retry').onclick=async()=>{
+  try{const d=await idb;await new Promise(ok=>{const q=d.transaction('k','readwrite').objectStore('k').openCursor();q.onsuccess=()=>{const c=q.result;if(!c)return ok();if(c.value?.fail)c.delete();c.continue()};q.onerror=ok})}catch(e){}
+  $('run').click();
+};
 $('wipe').onclick=async()=>{try{localStorage.removeItem('calls');(await idb).transaction('k','readwrite').objectStore('k').clear()}catch(e){}$('res').innerHTML='';window.OK=null;$('mst').textContent='Сохранённое удалено.'};
 function aiWhy(){try{return JSON.parse(localStorage.why||'{}')}catch(e){return{}}}
 $('nx').onclick=async()=>{
@@ -753,7 +767,9 @@ $('run').onclick=async()=>{
       const x={...c,name:c.mint.slice(0,6),why:'пул не найден'};rows.push(x);
       try{
       const key=c.mint+'_'+c.ts+'_'+delay,old=await db(key);
-      if(old){Object.assign(x,old);const h=x.c.find(k=>k[3]<=x.inP*(1-sl/100)||k[2]>=x.inP*(1+tp/100));x.res=!h?x.d1:h[3]<=x.inP*(1-sl/100)?-sl:tp;continue}
+      // пустой результат помним 6 часов, неполные сутки перепроверяем через 30 минут
+      if(old?.fail&&Date.now()-old.fail<216e5){x.why=old.why;x.name=old.name;x.cachedFail=true;continue}
+      if(old&&!old.fail&&!(old.partial&&Date.now()-old.partial>18e5)){Object.assign(x,old);const h=x.c.find(k=>k[3]<=x.inP*(1-sl/100)||k[2]>=x.inP*(1+tp/100));x.res=!h?x.d1:h[3]<=x.inP*(1-sl/100)?-sl:tp;continue}
       let pairs=[],fail='';
       for(let t=0;t<3&&!pairs.length;t++){try{const r=await fetch('https://api.dexscreener.com/tokens/v1/solana/'+c.mint);if(r.ok){pairs=await r.json();if(pairs.length)break;fail='пул не найден'}else fail='DexScreener ответил '+r.status}catch(e){fail='DexScreener не ответил'}await sleep(1500*(t+1))}
       if(!pairs.length){await sleep(12500);
@@ -776,9 +792,10 @@ $('run').onclick=async()=>{
       const hit=a.find(k=>k[3]<=inP*(1-sl/100)||k[2]>=inP*(1+tp/100));
       x.res=!hit?x.d1:hit[3]<=inP*(1-sl/100)?-sl:tp;
       x.c=a;x.start=start;x.inP=inP;
-      if(start+86400<Date.now()/1000)await db(key,{...x});
+      await db(key,start+86400<Date.now()/1000?{...x}:{...x,partial:Date.now()});
       }catch(e){x.why='ошибка расчёта: '+e.message;delete x.max;delete x.c}
     }
+    for(const r of rows)if(!r.c&&!r.cachedFail)await db(r.mint+'_'+r.ts+'_'+delay,{fail:Date.now(),why:r.why,name:r.name});
     const ok=rows.filter(r=>r.max!==undefined);window.OK=ok;ok.forEach((r,i)=>r.no=i+1);const n=ok.length,pc=v=>f(v,0)+'%',share=fn=>pc(100*ok.filter(fn).length/n);
     const sum1=n?[['Коллов проверено',n],['Дали +50% и больше',share(r=>r.max>=50)],['Дали 2x и больше',share(r=>r.max>=100)],['Медиана максимума',pc(med(ok.map(r=>r.max)))],['Медиана просадки до максимума',pc(med(ok.map(r=>r.dd)))],['Медиана минут до максимума',f(med(ok.map(r=>r.tmax)),0)],['В плюсе через час',share(r=>r.h1>0)],[`Средний итог: тейк ${tp}%, стоп ${sl}%`,pc(sum(ok.map(r=>r.res))/n)]]:[['Коллов проверено',0]];
     const name=$('ch').value.trim()||'Без названия';let saved={};
@@ -786,7 +803,7 @@ $('run').onclick=async()=>{
     const table=(h,list)=>`<h2>${h}</h2><table>${list.map(([a,b])=>`<tr><td>${esc(a)}</td><td>${b}</td></tr>`).join('')}</table>`;
     const line=r=>r.max===undefined?`${r.name}: ${r.why}`:`макс. ${pc(r.max)} за ${f(r.tmax,0)} мин, просадка до него ${pc(r.dd)}, через час ${pc(r.h1)}, через сутки ${pc(r.d1)}, по тейку и стопу ${pc(r.res)}`;
     window.ROWS=rows;
-    try{$('res').classList.toggle('hide',!!localStorage.hide)}catch(e){}
+    
     $('res').innerHTML='<div id="rs"></div>'+table('Итоги канала',sum1)+table('Сравнение каналов (средний итог на колл)',Object.entries(saved).sort((a,b)=>b[1].avg-a[1].avg).map(([k,v])=>[`${k} (${v.n})`,pc(v.avg)]))
       +[...rows.keys()].map(i=>`<div class="tc" data-i="${i}">${callCard(rows[i],tp,sl)}</div>`).join('')+'<button id="cr">Скопировать разбор</button><button id="ca">Скачать все графики (CSV)</button>';
     $('ca').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([ok.map(r=>callCsv(r,24)).join('\n\n')],{type:'text/csv'}));a.download='calls.csv';a.click()};
@@ -979,7 +996,7 @@ $('q_run').onclick=()=>{
   $('q_out').innerHTML='<h2>Стратегии</h2>'+presets.map(([name,o])=>line(name,account(list,{...o,all}))).join('')
     +'<h2>Сколько дошли до иксов</h2>'+[2,3,5,10,15].map(x=>{const n=list.filter(r=>r.c.some(k=>k[2]/r.inP>=x)).length;return`<div class="bar" style="--w:${list.length?100*n/list.length:0}%"><div class="row"><span>${x}x</span><b>${n} из ${list.length}</b></div></div>`}).join('')
     +groups('По времени, мои поля',d=>Math.floor(d.getHours()/6),['00–06','06–12','12–18','18–24'])
-    +groups('По сессиям (UTC), мои поля',d=>{const h=d.getUTCHours();return h<7?0:h<13?1:h<21?2:3},['Азия 00–07','Европа 07–13','США 13–21','Ночь 21–24']);
+    +groups('По сессиям, мои поля',ses,['Азия 08–17','Европа 17–23','Америка 23–08']);
 };
 const seq=()=>{
   const a=$('q_seq').value.split(/[,; ]+/).map(Number).filter(Number.isFinite),fp=(+$('fp').value||0)/100;
