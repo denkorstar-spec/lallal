@@ -564,10 +564,10 @@ $('res').onclick=e=>{
   if(vb){ROWS[card.dataset.i].view=+vb.dataset.view;redraw(card)}
   else if(e.target.closest('[data-reset]')){const all=cfgs();delete all[ROWS[card.dataset.i].mint];saveCfg(all);redraw(card);refresh()}
 };
-async function needM1(r){
+async function needM1(r,local){
   if(r.m1)return;
   const key='m1_'+r.mint+'_'+r.ts,old=await db(key);if(Array.isArray(old)){r.m1=old;return}
-  if(old?.fail&&Date.now()-old.fail<216e5)return;
+  if(local||old?.fail&&Date.now()-old.fail<216e5)return;
   try{const d=await(await fetch('https://api.dexscreener.com/tokens/v1/solana/'+r.mint)).json();
     const ps=d.filter(p=>p.baseToken.address===r.mint).sort((a,b)=>a.pairCreatedAt-b.pairCreatedAt),q=ps.filter(p=>p.pairCreatedAt/1000<=r.ts).pop()||ps[0];
     if(!q)return;
@@ -576,11 +576,11 @@ async function needM1(r){
   finally{if(!r.m1)await db(key,{fail:Date.now()})}
 }
 let loadingM1=false;
-async function loadWait(){
+async function loadWait(local){
   if(loadingM1||!window.OK)return;loadingM1=true;
   try{
     const list=OK.filter(r=>cfg(r).w>0&&!r.m1);
-    for(const[i,r]of list.entries()){$('mst').textContent=`Минутные свечи: ${i+1} из ${list.length}…`;await needM1(r)}
+    for(const[i,r]of list.entries()){$('mst').textContent=`Минутные свечи: ${i+1} из ${list.length}…`;await needM1(r,local)}
     if(list.length){const ok1=list.filter(r=>r.m1).length;$('mst').textContent=`Готово, ждать больше нечего. Минутные данные получены по ${ok1} коллам из ${list.length}`+(ok1<list.length?`, по остальным ${list.length-ok1} их нет: они посчитаны без задержки.`:'.');for(const card of document.querySelectorAll('#res [data-i]'))redraw(card);refresh()}
   }finally{loadingM1=false}
 }
@@ -752,6 +752,7 @@ function parseExport(j){
   });
 }
 $('run').onclick=async()=>{
+  const offline=!!window.OFFLINE;window.OFFLINE=false;
   $('run').disabled=true;$('res').innerHTML='';$('simo').innerHTML='';window.OK=null;
   try{
     const file=$('file').files[0];
@@ -767,9 +768,11 @@ $('run').onclick=async()=>{
       const x={...c,name:c.mint.slice(0,6),why:'пул не найден'};rows.push(x);
       try{
       const key=c.mint+'_'+c.ts+'_'+delay,old=await db(key);
+      // при открытии страницы сеть не трогаем
       // пустой результат помним 6 часов, неполные сутки перепроверяем через 30 минут
-      if(old?.fail&&Date.now()-old.fail<216e5){x.why=old.why;x.name=old.name;x.cachedFail=true;continue}
-      if(old&&!old.fail&&!(old.partial&&Date.now()-old.partial>18e5)){Object.assign(x,old);const h=x.c.find(k=>k[3]<=x.inP*(1-sl/100)||k[2]>=x.inP*(1+tp/100));x.res=!h?x.d1:h[3]<=x.inP*(1-sl/100)?-sl:tp;continue}
+      if(old?.fail&&(offline||Date.now()-old.fail<216e5)){x.why=old.why;x.name=old.name;x.cachedFail=true;continue}
+      if(old&&!old.fail&&(offline||!(old.partial&&Date.now()-old.partial>18e5))){Object.assign(x,old);const h=x.c.find(k=>k[3]<=x.inP*(1-sl/100)||k[2]>=x.inP*(1+tp/100));x.res=!h?x.d1:h[3]<=x.inP*(1-sl/100)?-sl:tp;continue}
+      if(offline){x.why='ещё не загружен, нажми «Проверить коллы»';x.cachedFail=true;continue}
       let pairs=[],fail='';
       for(let t=0;t<3&&!pairs.length;t++){try{const r=await fetch('https://api.dexscreener.com/tokens/v1/solana/'+c.mint);if(r.ok){pairs=await r.json();if(pairs.length)break;fail='пул не найден'}else fail='DexScreener ответил '+r.status}catch(e){fail='DexScreener не ответил'}await sleep(1500*(t+1))}
       if(!pairs.length){await sleep(12500);
@@ -810,13 +813,13 @@ $('run').onclick=async()=>{
     const text=`Разбери коллы канала ${name}\n`+sum1.map(x=>x.join(': ')).join('\n')+'\n\n'+rows.map(r=>`${r.name} ${r.mint} ${new Date(r.ts*1000).toISOString()}: ${line(r)}`).join('\n');
     rateStats();
     $('sim').click();
-    loadWait();
+    loadWait(offline);
     $('cr').onclick=()=>navigator.clipboard.writeText(text+'\n\nОценки нарратива\n'+rows.filter(r=>rates()[r.mint]).map(r=>r.name+': '+RN[rates()[r.mint]]).join('\n')).then(()=>$('cr').textContent='Скопировано');
-    $('mst').textContent='Готово.'+(nodate?` Без даты пропущено: ${nodate}.`:'');
+    const miss=rows.filter(r=>!r.c).length;$('mst').textContent=(offline?`Открыто из памяти: ${rows.length-miss} из ${rows.length}.`+(miss?' Остальные догрузятся по кнопке «Проверить коллы».':''):'Готово.')+(nodate?` Без даты пропущено: ${nodate}.`:'');
   }catch(e){$('mst').textContent='Ошибка: '+e.message}
   finally{$('run').disabled=false}
 };
-try{if(localStorage.calls){$('cnt').value=localStorage.cnt||20;$('ch').value=localStorage.chn||'';$('run').click()}}catch(e){}
+try{if(localStorage.calls){$('cnt').value=localStorage.cnt||20;$('ch').value=localStorage.chn||'';window.OFFLINE=true;$('run').click()}}catch(e){}
 </script>
 <div id="lm" hidden>
 <div class="box">
