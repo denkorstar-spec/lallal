@@ -448,6 +448,27 @@ $('chk').onclick=async()=>{
 <div id="res"></div>
 </div>
 <script>
+{// все настройки баланса в одном блоке, запоминаются и сразу пересчитывают
+const box=$('sim').parentNode,first=box.firstElementChild;
+for(const[id,label]of[['tp','Тейк: продать при росте, %'],['sl2','Стоп: продать при падении, %']]){const p=document.createElement('p');p.textContent=label;box.insertBefore(p,first);box.insertBefore($(id),first)}
+$('dl').previousElementSibling.textContent='Загрузка: через сколько минут после колла вход, и сколько последних коллов брать:';
+const ids=['tp','sl2','bal','size','fp','net','nar','wait','moon','mx','mp','mt'];
+for(const id of ids){const el=$(id),k='s_'+id,chk=el.type==='checkbox';
+  try{const v=localStorage[k];if(v!==undefined){if(chk)el.checked=v==='1';else el.value=v}}catch(e){}
+  el.addEventListener('change',()=>{try{localStorage[k]=chk?(el.checked?'1':''):el.value}catch(e){}});
+}
+for(const id of['bal','size','fp','net'])$(id).addEventListener('change',()=>{if(window.OK)resim()});
+$('sim').textContent='Пересчитать баланс';
+$('simo').addEventListener('click',e=>{
+  if(e.target.id!=='simreset')return;
+  try{localStorage.off='{}';localStorage.cfg='{}';for(const id of['nar','wait','moon']){localStorage.removeItem('s_'+id)}}catch(x){}
+  $('nar').value='';$('wait').checked=$('moon').checked=false;
+  for(const card of document.querySelectorAll('#res [data-i]'))redraw(card);
+  refresh();
+});
+}
+</script>
+<script>
 const idb=new Promise((ok,no)=>{const r=indexedDB.open('sol',1);r.onupgradeneeded=()=>r.result.createObjectStore('k');r.onsuccess=()=>ok(r.result);r.onerror=no});
 async function db(key,val){try{const d=await idb;return await new Promise(ok=>{const st=d.transaction('k',val?'readwrite':'readonly').objectStore('k'),q=val?st.put(val,key):st.get(key);q.onsuccess=()=>ok(q.result);q.onerror=()=>ok()})}catch(e){}}
 function callCsv(r,hours){
@@ -514,7 +535,7 @@ async function loadWait(){
   try{
     const list=OK.filter(r=>cfg(r).w>0&&!r.m1);
     for(const[i,r]of list.entries()){$('mst').textContent=`Минутные свечи: ${i+1} из ${list.length}…`;await needM1(r)}
-    if(list.length){$('mst').textContent=`Минутные свечи загружены: ${list.filter(r=>r.m1).length} из ${list.length}.`;for(const card of document.querySelectorAll('#res [data-i]'))redraw(card);refresh()}
+    if(list.length){const ok1=list.filter(r=>r.m1).length;$('mst').textContent=`Готово, ждать больше нечего. Минутные данные получены по ${ok1} коллам из ${list.length}`+(ok1<list.length?`, по остальным ${list.length-ok1} их нет: они посчитаны без задержки.`:'.');for(const card of document.querySelectorAll('#res [data-i]'))redraw(card);refresh()}
   }finally{loadingM1=false}
 }
 function saveCfg(all){try{localStorage.cfg=JSON.stringify(all)}catch(x){}}
@@ -640,7 +661,9 @@ $('sim').onclick=async()=>{
   const cat=(name,keys)=>{let v=start,k=0;for(const r of OK){if(off[r.mint]||(keys&&!keys.includes(rs[r.mint]||'-')))continue;const size=v*part;if(v<size+3*net||size<=2*net)break;const d=evalCall(r,cfg(r));v+=size*(1-fp)*(1-fp)*(1+d.res/100)-size-(d.sold?3:2)*net;k++}
     return row(`${name} (${k})`,k?`$${f(v,2)}`:'—')};
   const cmp='<p>Итоговый баланс по категориям нарратива</p>'+cat('Все','')+cat('Хорошие','g')+cat('Средние','m')+cat('Плохие','b')+cat('Без оценки','-');
-  $('simo').innerHTML=cmp+row('Итоговый баланс',sol(b))+row('Прибыль или убыток',`<span class="${b>start?'up':'down'}">${sol(b-start)}<br>${f(100*(b/start-1),1)}%</span>`)+row('Из них комиссии',sol(costs))+row('Макс. просадка',sol(dd))+row('Сделок, в плюс',`${n}, ${wins}`)+(took?row('Дошли до фиксации',took):'')+(own?row('Коллов со своими настройками',own)+row('Баланс на общих настройках',sol(b0)):'')+`<svg viewBox="0 0 300 80" width="100%"><polyline fill="none" stroke="currentColor" points="${pts}"/></svg>`+`<p>Путь от первого колла к последнему. Сними галочку, чтобы убрать колл из расчёта.</p><button id="allon">Включить все</button><div class="path">${path.join('')}</div>`;
+  const nOff=OK.filter(r=>off[r.mint]).length,late=OK.filter(r=>evalCall(r,cfg(r)).late).length,nm={g:'только хорошие',gm:'хорошие и средние',m:'только средние',b:'только плохие'};
+  const state=`<p><b>Сейчас учитывается:</b> ${n} из ${OK.length} коллов. Тейк +${common().tp}%, стоп -${common().sl}%.${nar?' Нарратив: '+nm[nar]+'.':''}${nOff?' Отключено вручную: '+nOff+'.':''}${own?' Со своими настройками: '+own+'.':''}${common().w?' Ждём 2 минуты'+(late?', но по '+late+' нет минутных данных, они без задержки.':'.'):''}</p>${nOff||own||nar||common().w||common().moon?'<button id="simreset">Сбросить к простому расчёту</button>':''}`;
+  $('simo').innerHTML=state+row('Итоговый баланс',sol(b))+row('Прибыль или убыток',`<span class="${b>start?'up':'down'}">${sol(b-start)}<br>${f(100*(b/start-1),1)}%</span>`)+row('Из них комиссии',sol(costs))+row('Макс. просадка',sol(dd))+row('Сделок, в плюс',`${n}, ${wins}`)+(took?row('Дошли до фиксации',took):'')+(own?row('Коллов со своими настройками',own)+row('Баланс на общих настройках',sol(b0)):'')+`<svg viewBox="0 0 300 80" width="100%"><polyline fill="none" stroke="currentColor" points="${pts}"/></svg>`+`<p>Путь от первого колла к последнему. Сними галочку, чтобы убрать колл из расчёта.</p><button id="allon">Включить все</button><div class="path">${path.join('')}</div>`+cmp;
   if(typeof document!=='undefined')for(const card of document.querySelectorAll('#res [data-i]')){
     const m=ROWS[card.dataset.i].mint,el=card.querySelector('[data-bal]'),ob=card.querySelector('[data-off]');
     if(el)el.innerHTML=window.PATH?.[m]?'Этот колл: '+window.PATH[m]:'Нет данных для расчёта.';
